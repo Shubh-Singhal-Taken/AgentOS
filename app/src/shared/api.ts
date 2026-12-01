@@ -47,6 +47,25 @@ export interface Profile {
   created_at: string
 }
 
+export type StepStatus =
+  | 'pending'
+  | 'running'
+  | 'retrying'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'executing'
+  | 'succeeded'
+  | 'failed'
+  | 'skipped'
+  | 'rejected'
+  | 'expired'
+  | 'cancelled'
+
+export interface StepError {
+  class: string
+  message: string
+}
+
 export interface PlanStep {
   key: string
   title: string
@@ -57,7 +76,32 @@ export interface PlanStep {
   expected_outcome: string
   risk_tier: RiskTier
   requires_approval: boolean
-  status: string
+  status: StepStatus
+  summary: string | null
+  verification: string | null
+  error: StepError | null
+  attempts: number
+  started_at: string | null
+  finished_at: string | null
+  /** Present on a single run (GET /api/runs/{id}); left out of run lists. */
+  output?: unknown
+}
+
+export interface FinalReport {
+  status: RunStatus
+  headline: string
+  counts: Record<string, number>
+  actions: {
+    key: string
+    title: string
+    tool: string
+    app: string
+    status: StepStatus
+    summary: string | null
+    verification: string | null
+  }[]
+  results: { key: string; title: string; text: string }[]
+  not_done: { key: string; title: string; status: StepStatus; reason: string | null }[]
 }
 
 export interface Run {
@@ -73,6 +117,71 @@ export interface Run {
   error_class: string | null
   created_at: string
   updated_at: string
+  final_report: FinalReport | null
+  started_at: string | null
+  finished_at: string | null
+  missing_connectors: string[]
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'invalidated'
+
+export interface ApprovalPayload {
+  tool: string
+  args: Record<string, unknown>
+  step: string
+  title: string
+  agent: AgentName
+  app: string
+  risk_tier: RiskTier
+}
+
+export interface Approval {
+  approval_id: string
+  run_id: string
+  step_key: string
+  tool: string
+  payload: ApprovalPayload
+  payload_hash: string
+  status: ApprovalStatus
+  requested_at: string
+  expires_at: string
+  decided_at: string | null
+  decided_by: string | null
+  reason: string | null
+  edited_from: string | null
+  goal_text: string
+}
+
+export type Decision = 'approve' | 'reject' | 'edit'
+
+export interface DecisionRequest {
+  profileId: string
+  approvalId: string
+  decision: Decision
+  payloadHash: string
+  reason?: string
+  args?: Record<string, unknown>
+}
+
+export interface Connector {
+  name: string
+  label: string
+  ready: boolean
+  detail: string
+  tools: string[]
+}
+
+export interface ToolInfo {
+  name: string
+  agent: AgentName
+  connector: string
+  risk: RiskTier
+  description: string
+}
+
+export interface NotifyRequest {
+  title: string
+  body: string
 }
 
 export interface LlmStatus {
@@ -80,6 +189,8 @@ export interface LlmStatus {
   label: string
   model: string
   configured: boolean
+  /** Why the model cannot be used yet (missing key, model or endpoint), or null when it is ready. */
+  problem: string | null
   key_name: string | null
   is_cloud: boolean
   privacy_note: string | null
@@ -89,4 +200,8 @@ export interface LlmStatus {
 export interface AgentOsBridge {
   health: () => Promise<ApiResult<HealthData>>
   api: <T>(request: ApiRequest) => Promise<ApiResult<T>>
+  /** Approval decisions. "approve" first shows a native confirmation dialog in the main process. */
+  decide: (request: DecisionRequest) => Promise<ApiResult<Approval>>
+  /** A Windows notification (for example, a new approval request). */
+  notify: (request: NotifyRequest) => Promise<void>
 }

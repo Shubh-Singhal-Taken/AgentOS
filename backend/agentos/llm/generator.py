@@ -28,6 +28,8 @@ Rules:
 3. Name steps S1, S2, ... in order, at most {MAX_STEPS} steps.
 4. To use an earlier step's output, write {{{{S2.output}}}} (or {{{{S3.output.start}}}} for one field) inside an argument,
    and list that step in depends_on. Never invent facts you do not have; read them with a tool first.
+   A reasoning step answers in text. If a later step uses fields of it, its expected_outcome must say
+   "JSON object with fields ..." and name them, for example "JSON object with fields start, end".
 5. Steps that do not depend on each other run in parallel, so gather information in independent steps.
 6. args_json must be a JSON object, as a string, that matches the tool's arguments exactly.
 7. Ask one clarifying question (needs_clarification true, steps empty) only if the goal cannot be planned without it,
@@ -90,6 +92,9 @@ def _describe_tool(spec: ToolSpec) -> str:
 def build_messages(request: PlanRequest) -> list[BaseMessage]:
     parts = [f"User's local time: {request.local_time}", "", "Tools:", *(_describe_tool(t) for t in request.tools),
              "", f"Goal: {request.goal}"]
+    if request.unconnected:
+        parts += ["", f"Not connected yet: {', '.join(request.unconnected)}. Prefer other tools when they can do the "
+                      "job; if the goal needs one of these apps, plan it anyway and the user will connect it first."]
     if request.clarifications:
         parts += ["", "Answers the user already gave:", *(f"Q: {q}\nA: {a}" for q, a in request.clarifications)]
     if request.previous_errors:
@@ -97,7 +102,7 @@ def build_messages(request: PlanRequest) -> list[BaseMessage]:
     return [SystemMessage(SYSTEM_PROMPT), HumanMessage("\n".join(parts))]
 
 
-def _short(error: Exception, mask: tuple[str, ...]) -> str:
+def short_error(error: Exception, mask: tuple[str, ...]) -> str:
     text = f"{type(error).__name__}: {error}"
     for secret in mask:
         text = text.replace(secret, "[redacted]")
@@ -105,8 +110,10 @@ def _short(error: Exception, mask: tuple[str, ...]) -> str:
 
 
 class LangChainPlanGenerator:
-    def __init__(self, model: BaseChatModel, provider_label: str, mask: tuple[str, ...] = ()) -> None:
-        self._structured = model.with_structured_output(LlmPlan)
+    def __init__(self, model: BaseChatModel, provider_label: str, mask: tuple[str, ...] = (),
+                 structured_method: str | None = None) -> None:
+        self._structured = (model.with_structured_output(LlmPlan, method=structured_method) if structured_method
+                            else model.with_structured_output(LlmPlan))
         self._label = provider_label
         self._mask = tuple(m for m in mask if m)
 
@@ -114,7 +121,7 @@ class LangChainPlanGenerator:
         try:
             result = self._structured.invoke(build_messages(request))
         except Exception as exc:  # provider boundary: network, quota, auth and parsing failures all end up here
-            raise LlmUnavailable(f"{self._label} could not produce a plan ({_short(exc, self._mask)}).") from exc
+            raise LlmUnavailable(f"{self._label} could not produce a plan ({short_error(exc, self._mask)}).") from exc
         if not isinstance(result, LlmPlan):
             raise LlmUnavailable(f"{self._label} returned no usable plan.")
         return draft_from_llm(result)

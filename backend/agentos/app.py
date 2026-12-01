@@ -9,7 +9,8 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request, Response
@@ -83,12 +84,23 @@ def _register_error_handlers(app: FastAPI) -> None:
         return error_response(500, "internal", "Something went wrong in the AgentOS backend. Details are in its log.")
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    app.state.services.engine.shutdown()
+
+
 def create_app(settings: Settings, services: AppServices | None = None) -> FastAPI:
-    app = FastAPI(title="AgentOS backend", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="AgentOS backend", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=_lifespan)
     app.state.services = services or AppServices.default()
     recovered = app.state.services.planning.recover_interrupted()
     if recovered:
-        log.warning("Marked %d run(s) interrupted by the last shutdown as failed.", recovered)
+        log.warning("Marked %d run(s) interrupted while planning as failed.", recovered)
+    resumed = app.state.services.engine.resume_interrupted()
+    if resumed:
+        log.warning("Resumed %d run(s) interrupted by the last shutdown.", resumed)
+    app.state.services.engine.start_background()
     expected = settings.token.encode()
 
     @app.middleware("http")
