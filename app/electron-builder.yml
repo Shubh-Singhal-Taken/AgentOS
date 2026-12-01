@@ -1,0 +1,33 @@
+# electron-builder: Windows installer (NSIS) for AgentOS. The PyInstaller backend folder is copied into
+# resources/backend, where src/main/backend.ts starts agentos-backend.exe in packaged builds.
+# Build: npm run dist   (backend first, then the app, then the installer)
+appId: ai.agentos.desktop
+productName: AgentOS
+copyright: Copyright © 2026 AgentOS
+directories:
+  output: ../packaging/dist/installer
+files:
+  - out/**
+  - package.json
+extraResources:
+  - from: ../packaging/dist/agentos-backend
+    to: backend
+    filter:
+      - "**/*"
+asar: true
+npmRebuild: false
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AgentOS
+  artifactName: AgentOS-Setup-${version}.exe
+  # The user's data (%APPDATA%\AgentOS) is kept on uninstall: runs, audit trail and memory are theirs.
+  deleteAppDataOnUninstall: false

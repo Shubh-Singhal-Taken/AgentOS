@@ -12,6 +12,7 @@ packaging/dist/
 *.spec.bak
 
 # Secrets and local data (never commit)
+docs/submitted/
 .env
 *.env
 !.env.example
@@ -22,6 +23,8 @@ client_secret*.json
 
 # Tool caches
 .pytest_cache/
+.pytest-tmp/
+pytest-tmp/
 .impeccable/
 *.tsbuildinfo
 .DS_Store

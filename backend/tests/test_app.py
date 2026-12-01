@@ -3,13 +3,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentos.app import TOKEN_HEADER, Settings, create_app
+from agentos.db import Database
+from agentos.services import AppServices
 
 TOKEN = "t" * 64
 
 
+def no_generator() -> None:
+    raise AssertionError("planning is not used by these tests")
+
+
 @pytest.fixture()
 def client() -> TestClient:
-    return TestClient(create_app(Settings(token=TOKEN, port=0)))
+    services = AppServices.create(Database.in_memory(), generator_factory=no_generator, llm_status=dict)
+    return TestClient(create_app(Settings(token=TOKEN, port=0), services))
 
 
 def test_health_with_valid_token_returns_ok_envelope(client: TestClient) -> None:

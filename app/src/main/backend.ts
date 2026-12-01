@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { app } from 'electron'
-import type { ApiResult } from '../shared/api'
+import type { ApiResult, HttpMethod } from '../shared/api'
 
 const HOST = '127.0.0.1'
 const TOKEN_HEADER = 'x-agentos-token'
@@ -16,10 +16,10 @@ const POLL_INTERVAL_MS = 250
 const REQUEST_TIMEOUT_MS = 30_000
 const STDERR_TAIL_CHARS = 2_000
 
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+export type ExtraHeaders = Record<string, string>
 
 export interface BackendHandle {
-  request: <T>(method: HttpMethod, path: string, body?: unknown) => Promise<ApiResult<T>>
+  request: <T>(method: HttpMethod, path: string, body?: unknown, headers?: ExtraHeaders) => Promise<ApiResult<T>>
   stop: () => void
 }
 
@@ -63,12 +63,17 @@ async function callBackend<T>(
   token: string,
   method: HttpMethod,
   path: string,
-  body?: unknown
+  body?: unknown,
+  headers: ExtraHeaders = {}
 ): Promise<ApiResult<T>> {
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       method,
-      headers: { [TOKEN_HEADER]: token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: {
+        ...headers,
+        [TOKEN_HEADER]: token,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' })
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     })
@@ -91,7 +96,7 @@ async function waitUntilHealthy(baseUrl: string, token: string, child: ChildProc
   throw new Error(`Backend did not become healthy within ${STARTUP_TIMEOUT_MS / 1000} s. ${stderr()}`.trim())
 }
 
-export async function startBackend(): Promise<BackendHandle> {
+export async function startBackend(extraEnv: Record<string, string> = {}): Promise<BackendHandle> {
   const token = randomBytes(32).toString('hex')
   const port = await freePort()
   const baseUrl = `http://${HOST}:${port}`
@@ -100,7 +105,7 @@ export async function startBackend(): Promise<BackendHandle> {
   const child = spawn(command, args, {
     cwd,
     windowsHide: true,
-    env: { ...process.env, AGENTOS_TOKEN: token, AGENTOS_PORT: String(port), PYTHONUNBUFFERED: '1' }
+    env: { ...process.env, ...extraEnv, AGENTOS_TOKEN: token, AGENTOS_PORT: String(port), PYTHONUNBUFFERED: '1' }
   })
   let stderrTail = ''
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -117,7 +122,8 @@ export async function startBackend(): Promise<BackendHandle> {
   }
 
   return {
-    request: <T>(method: HttpMethod, path: string, body?: unknown) => callBackend<T>(baseUrl, token, method, path, body),
+    request: <T>(method: HttpMethod, path: string, body?: unknown, headers?: ExtraHeaders) =>
+      callBackend<T>(baseUrl, token, method, path, body, headers),
     stop: () => {
       if (child.exitCode === null) child.kill()
     }

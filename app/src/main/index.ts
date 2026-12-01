@@ -2,15 +2,14 @@
  * Electron main process: single instance, a sandboxed window, the backend lifecycle, and a narrow IPC surface.
  * `--smoke` runs the full chain (window → preload → IPC → backend) headless and exits 0 on success, 1 on failure.
  */
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { BrowserWindow, app, ipcMain, shell } from 'electron'
-import type { ApiResult, HealthData } from '../shared/api'
+import { BrowserWindow, app, shell } from 'electron'
 import { type BackendHandle, startBackend } from './backend'
+import { registerIpc } from './ipc'
+import { SMOKE_SCREENSHOT, runSmoke } from './smoke'
 
 const IS_SMOKE = process.argv.includes('--smoke')
-const SMOKE_TIMEOUT_MS = 30_000
-const SMOKE_POLL_MS = 250
-const CONNECTED_TEXT = 'Backend connected'
 
 let backend: BackendHandle | null = null
 let backendStartError = 'The backend has not started yet.'
@@ -28,11 +27,12 @@ function createWindow(): BrowserWindow {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       sandbox: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: !SMOKE_SCREENSHOT // screenshots must repaint even when the window is behind others
     }
   })
   window.once('ready-to-show', () => {
-    if (!IS_SMOKE) window.show()
+    if (!IS_SMOKE || SMOKE_SCREENSHOT) window.show() // a screenshot needs a painted, visible window
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
@@ -46,37 +46,22 @@ function createWindow(): BrowserWindow {
   return window
 }
 
-function registerIpc(): void {
-  ipcMain.handle('agentos:health', async (): Promise<ApiResult<HealthData>> => {
-    if (!backend) return { ok: false, error: { class: 'unavailable', message: backendStartError } }
-    return backend.request<HealthData>('GET', '/health')
-  })
-}
-
-async function runSmoke(window: BrowserWindow): Promise<void> {
-  const deadline = Date.now() + SMOKE_TIMEOUT_MS
-  let pageText = ''
-  while (Date.now() < deadline) {
-    try {
-      pageText = String(await window.webContents.executeJavaScript('document.body ? document.body.innerText : ""'))
-    } catch {
-      pageText = ''
-    }
-    if (pageText.includes(CONNECTED_TEXT)) {
-      process.stdout.write(`SMOKE PASS: renderer shows "${CONNECTED_TEXT}" (${pageText.replace(/\s+/g, ' ').trim()})\n`)
-      exitApp(0)
-      return
-    }
-    await new Promise((resolve) => setTimeout(resolve, SMOKE_POLL_MS))
-  }
-  process.stdout.write(`SMOKE FAIL: page text was "${pageText.replace(/\s+/g, ' ').trim()}"; backend: ${backendStartError}\n`)
-  exitApp(1)
+/** Smoke runs use a throwaway data folder, emptied first, so they never touch the user's real AgentOS data. */
+function backendEnv(): Record<string, string> {
+  if (!IS_SMOKE) return {}
+  const smokeDir = join(app.getPath('temp'), 'agentos-smoke')
+  rmSync(smokeDir, { recursive: true, force: true })
+  return { AGENTOS_DATA_DIR: smokeDir }
 }
 
 /** app.exit() skips quit events, so the backend is stopped explicitly first. */
 function exitApp(code: number): void {
   backend?.stop()
   app.exit(code)
+}
+
+if (IS_SMOKE && SMOKE_SCREENSHOT) {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion') // keep painting when covered
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -91,16 +76,21 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.whenReady().then(async () => {
-    registerIpc()
+    registerIpc(
+      () => backend,
+      () => backendStartError
+    )
     try {
-      backend = await startBackend()
+      backend = await startBackend(backendEnv())
       backendStartError = ''
     } catch (error: unknown) {
       backendStartError = error instanceof Error ? error.message : String(error)
       process.stderr.write(`${backendStartError}\n`)
     }
     const window = createWindow()
-    if (IS_SMOKE) window.webContents.once('did-finish-load', () => void runSmoke(window))
+    if (IS_SMOKE) {
+      window.webContents.once('did-finish-load', () => void runSmoke(window, exitApp, () => backendStartError))
+    }
   })
 
   app.on('window-all-closed', () => app.quit())

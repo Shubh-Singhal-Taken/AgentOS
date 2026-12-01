@@ -7,12 +7,25 @@ dependencies = [
     "fastapi~=0.165.0",
     "uvicorn~=0.55.0",
     "pydantic~=2.14.4",
+    "langchain-core~=1.8.5",
+    "langchain-google-genai~=4.5.3",
+    "langchain-groq~=1.2.1",
+    "langchain-ollama~=1.2.0",
+    "keyring~=25.7.0",
+    "python-dotenv~=1.2",
+    "pywin32==312",
+    "send2trash~=2.2.0",
+    "httpx~=0.29.0",
+    "pypdf~=6.4",
+    "python-docx~=1.2",
+    "langchain-openai~=1.8.5",
 ]
 
 [dependency-groups]
 dev = [
     "pytest~=9.2.0",
     "httpx~=0.29.0",
+    "pyinstaller==6.22.3",
 ]
 
 [tool.uv]
@@ -21,3 +34,6 @@ package = false
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# Temp files live in the project, because %LOCALAPPDATA%\Temp (and any dot-folder) is protected from the file
+# connector.
+addopts = "--basetemp=pytest-tmp"
