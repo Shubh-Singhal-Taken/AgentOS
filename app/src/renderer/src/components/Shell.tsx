@@ -29,19 +29,32 @@ export const NAV: ReadonlyArray<{ id: RouteId; label: string; icon: IconName }> 
 const DEFAULT_ROUTE: RouteId = 'command'
 const ROLE_LABEL: Record<Profile['role'], string> = { admin: 'Admin', member: 'Member', auditor: 'Auditor' }
 
-function readRoute(): RouteId {
-  const id = window.location.hash.replace(/^#\/?/, '')
-  return NAV.some((item) => item.id === id) ? (id as RouteId) : DEFAULT_ROUTE
+const RUN_ID = /^[0-9a-f]{32}$/
+
+export interface Location {
+  route: RouteId
+  /** A run ID after the route, as in #workspace/<run id>. Anything else is ignored. */
+  param: string | null
 }
 
-export function useHashRoute(): RouteId {
-  const [route, setRoute] = useState<RouteId>(readRoute)
+function readLocation(): Location {
+  const [id = '', param = ''] = window.location.hash.replace(/^#\/?/, '').split('/')
+  const route = NAV.some((item) => item.id === id) ? (id as RouteId) : DEFAULT_ROUTE
+  return { route, param: RUN_ID.test(param) ? param : null }
+}
+
+export function useHashRoute(): Location {
+  const [location, setLocation] = useState<Location>(readLocation)
   useEffect(() => {
-    const onChange = (): void => setRoute(readRoute())
+    const onChange = (): void => setLocation(readLocation())
     window.addEventListener('hashchange', onChange)
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
-  return route
+  return location
+}
+
+export function navigate(route: RouteId, param?: string): void {
+  window.location.hash = param ? `${route}/${param}` : route
 }
 
 function initials(name: string): string {
@@ -59,11 +72,12 @@ interface ShellProps {
   llm: LlmStatus | null
   profile: Profile
   profiles: Profile[]
+  pendingApprovals: number
   onSwitchProfile: (profileId: string) => void
   children: ReactNode
 }
 
-export function Shell({ route, version, llm, profile, profiles, onSwitchProfile, children }: ShellProps) {
+export function Shell({ route, version, llm, profile, profiles, pendingApprovals, onSwitchProfile, children }: ShellProps) {
   const llmLabel = llm ? (llm.configured ? `${llm.label} · ${llm.model}` : 'AI model not set up') : 'Checking AI model…'
   return (
     <div className="app">
@@ -90,6 +104,11 @@ export function Shell({ route, version, llm, profile, profiles, onSwitchProfile,
           <a key={item.id} className="nav-item" href={`#${item.id}`} aria-current={item.id === route ? 'page' : undefined}>
             <Icon name={item.icon} />
             {item.label}
+            {item.id === 'approvals' && pendingApprovals > 0 && (
+              <span className="nav-badge" aria-label={`${pendingApprovals} waiting`}>
+                {pendingApprovals}
+              </span>
+            )}
           </a>
         ))}
         <div className="rail-foot">

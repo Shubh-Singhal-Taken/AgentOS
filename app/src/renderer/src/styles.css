@@ -319,6 +319,11 @@ select {
   opacity: 0.5;
   cursor: not-allowed;
 }
+.btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -523,6 +528,12 @@ tr.hi td:first-child {
   gap: 12px;
   align-items: flex-start;
 }
+.empty > svg {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  color: var(--fg-muted);
+}
 
 /* ---------- Command Center ---------- */
 .command {
@@ -615,4 +626,433 @@ tr.hi td:first-child {
 }
 .setup-status {
   align-self: flex-start;
+}
+
+/* ---------- Day 2: status tones, execution, orchestration, approvals ---------- */
+.st-running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.st-partial {
+  background: var(--partial-bg);
+  color: var(--partial);
+}
+.nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--warn);
+  color: var(--surface);
+  font: 700 11px/20px var(--font-ui);
+  text-align: center;
+}
+.btn-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
+}
+.btn-danger:hover {
+  background: var(--danger-bg);
+}
+.back-link {
+  color: var(--fg-muted);
+  text-decoration: none;
+  align-self: flex-start;
+}
+.back-link:hover {
+  color: var(--accent);
+}
+.run-head {
+  align-items: flex-start;
+}
+.run-goal {
+  font-size: 20px;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+.cell-link {
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: 500;
+}
+.cell-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Tone colours shared by the progress meter, step cards and graph nodes. */
+.tone-pending {
+  --tone: var(--border);
+  --tone-fg: var(--fg-muted);
+}
+.tone-running {
+  --tone: var(--accent);
+  --tone-fg: var(--accent);
+}
+.tone-awaiting {
+  --tone: var(--warn);
+  --tone-fg: var(--warn);
+}
+.tone-succeeded {
+  --tone: var(--ok);
+  --tone-fg: var(--ok);
+}
+.tone-partial {
+  --tone: var(--partial);
+  --tone-fg: var(--partial);
+}
+.tone-failed {
+  --tone: var(--danger);
+  --tone-fg: var(--danger);
+}
+
+.meter {
+  display: flex;
+  gap: 3px;
+  height: 8px;
+}
+.meter-seg {
+  flex: 1;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.meter-seg.tone-pending {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+.timeline::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.step-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Status dot on the timeline line: hollow while open, filled once the step has ended. */
+.step-card::before {
+  content: '';
+  position: absolute;
+  left: -23px;
+  top: 15px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--tone);
+}
+.step-card.tone-succeeded::before,
+.step-card.tone-failed::before {
+  background: var(--tone);
+}
+.step-card.tone-running {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.step-card.tone-awaiting {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .step-card.tone-running::before {
+    animation: dot-pulse 1.4s ease-in-out infinite;
+  }
+}
+@keyframes dot-pulse {
+  50% {
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+}
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.step-key {
+  color: var(--fg-muted);
+  flex: none;
+}
+.step-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.step-summary,
+.step-error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.step-error {
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 20px;
+}
+.verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+}
+.verified svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.step-output summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+.output {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  font: 400 12px/18px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.output.result {
+  margin: 0;
+  font: 400 14px/22px var(--font-ui);
+  background: var(--bg);
+  max-height: 480px;
+}
+
+.report {
+  box-shadow: var(--shadow-1);
+}
+.report-headline {
+  margin: 0;
+  font: 600 18px/26px var(--font-display);
+  text-wrap: balance;
+}
+.report-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.report-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Orchestration graph */
+.dag-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background:
+    radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 16px 16px,
+    var(--surface);
+  padding: 8px;
+}
+.dag {
+  display: block;
+}
+.dag-node rect:first-of-type {
+  fill: var(--surface);
+  stroke: var(--tone, var(--border));
+  stroke-width: 1.5;
+}
+.dag-node .dag-bar {
+  fill: var(--tone, var(--border));
+}
+.dag-supervisor rect:first-of-type {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+.dag-title {
+  font: 600 13px/1 var(--font-ui);
+  fill: var(--fg);
+}
+.dag-key {
+  font: 600 12px/1 var(--font-mono);
+  fill: var(--fg-muted);
+}
+.dag-meta {
+  font: 500 11.5px/1 var(--font-ui);
+  fill: var(--tone-fg, var(--fg-muted));
+}
+.dag-edge {
+  fill: none;
+  stroke: var(--fg-muted);
+  stroke-width: 1.5;
+  opacity: 0.55;
+}
+.dag-edge-dispatch {
+  stroke-dasharray: 4 4;
+}
+.dag-edge-done {
+  stroke: var(--ok);
+  opacity: 0.9;
+}
+.dag-arrowhead {
+  fill: var(--fg-muted);
+}
+.dag a:focus-visible {
+  outline: none;
+}
+.dag a:focus-visible rect:first-of-type {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.dag a:hover rect:first-of-type {
+  fill: var(--surface-2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dag-node.tone-running rect:first-of-type {
+    animation: node-pulse 1.4s ease-in-out infinite;
+  }
+}
+@keyframes node-pulse {
+  50% {
+    stroke-width: 3;
+  }
+}
+.agent-lanes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 10px 16px;
+  align-items: center;
+}
+.agent-lanes li {
+  display: contents;
+}
+
+/* Approval Center */
+.approval-card {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  box-shadow: var(--shadow-1);
+}
+.approval-title {
+  margin: 0;
+  font: 600 18px/26px var(--font-display);
+}
+.chip-static {
+  cursor: default;
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.countdown svg {
+  width: 14px;
+  height: 14px;
+}
+.urgent {
+  color: var(--danger);
+  font-weight: 600;
+}
+.payload {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  overflow: hidden;
+}
+.payload-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.payload-row:last-child {
+  border-bottom: 0;
+}
+.payload-row dt {
+  color: var(--fg-muted);
+  padding-top: 2px;
+}
+.payload-row dd {
+  margin: 0;
+  min-width: 0;
+}
+.payload-row .output {
+  margin: 0;
+}
+.payload-value {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.textarea {
+  height: auto;
+  padding: 8px 10px;
+  resize: vertical;
+  font: 400 13px/20px var(--font-mono);
+}
+.approval-actions {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* Integrations */
+.connector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.connector-title {
+  margin: 0;
+  font: 600 16px/24px var(--font-display);
+}
+.tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.tool-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.tool-list li:last-child {
+  border-bottom: 0;
 }

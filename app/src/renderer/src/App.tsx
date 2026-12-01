@@ -1,12 +1,19 @@
 /** Boot sequence: backend health -> profiles -> first-run setup or the app shell with the remembered profile. */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LlmStatus, Profile } from '../../shared/api'
 import { Shell, useHashRoute } from './components/Shell'
 import { Callout } from './components/ui'
+import { ApprovalCenter } from './screens/ApprovalCenter'
 import { CommandCenter } from './screens/CommandCenter'
 import { ComingSoon } from './screens/ComingSoon'
+import { Integrations } from './screens/Integrations'
+import { Orchestration } from './screens/Orchestration'
 import { Setup } from './screens/Setup'
+import { Workspace } from './screens/Workspace'
 import { api, describeError, errorMessage, loadActiveProfileId, saveActiveProfileId } from './lib/api'
+import { usePolled } from './lib/usePolled'
+
+const APPROVAL_WATCH_MS = 4000
 
 type Boot =
   | { stage: 'checking' }
@@ -22,7 +29,6 @@ function pickActive(profiles: Profile[]): string {
 export default function App() {
   const [boot, setBoot] = useState<Boot>({ stage: 'checking' })
   const [llm, setLlm] = useState<LlmStatus | null>(null)
-  const route = useHashRoute()
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -90,19 +96,76 @@ export default function App() {
 
   const profile = boot.profiles.find((p) => p.profile_id === boot.activeId) ?? boot.profiles[0]
   return (
-    <Shell
-      route={route}
+    <ReadyApp
+      key={profile.profile_id}
       version={boot.version}
       llm={llm}
       profile={profile}
       profiles={boot.profiles}
       onSwitchProfile={handleSwitch}
+    />
+  )
+}
+
+/** Watches the profile's pending approvals: the count drives the navigation badge, and each new request raises a
+ * Windows notification (shown by the main process only while the window is not in focus). */
+function useApprovalWatch(profile: Profile): { count: number; refresh: () => void } {
+  const seen = useRef<Set<string>>(new Set())
+  const pending = usePolled(
+    () => api.listApprovals(profile.profile_id, 'pending'),
+    `watch:${profile.profile_id}`,
+    () => APPROVAL_WATCH_MS
+  )
+  useEffect(() => {
+    for (const approval of pending.data ?? []) {
+      if (seen.current.has(approval.approval_id)) continue
+      seen.current.add(approval.approval_id)
+      void api.notify('Approval needed · AgentOS', `${approval.payload.title}. From: ${approval.goal_text}`)
+    }
+  }, [pending.data])
+  return { count: pending.data?.length ?? 0, refresh: pending.reload }
+}
+
+interface ReadyAppProps {
+  version: string
+  llm: LlmStatus | null
+  profile: Profile
+  profiles: Profile[]
+  onSwitchProfile: (profileId: string) => void
+}
+
+function ReadyApp({ version, llm, profile, profiles, onSwitchProfile }: ReadyAppProps) {
+  const { route, param } = useHashRoute()
+  const approvals = useApprovalWatch(profile)
+
+  function screen() {
+    switch (route) {
+      case 'command':
+        return <CommandCenter profile={profile} llm={llm} />
+      case 'workspace':
+        return <Workspace profile={profile} runId={param} />
+      case 'orchestration':
+        return <Orchestration profile={profile} runId={param} />
+      case 'approvals':
+        return <ApprovalCenter profile={profile} onChanged={approvals.refresh} />
+      case 'integrations':
+        return <Integrations profile={profile} />
+      default:
+        return <ComingSoon route={route} />
+    }
+  }
+
+  return (
+    <Shell
+      route={route}
+      version={version}
+      llm={llm}
+      profile={profile}
+      profiles={profiles}
+      pendingApprovals={approvals.count}
+      onSwitchProfile={onSwitchProfile}
     >
-      {route === 'command' ? (
-        <CommandCenter key={profile.profile_id} profile={profile} llm={llm} />
-      ) : (
-        <ComingSoon route={route} />
-      )}
+      {screen()}
     </Shell>
   )
 }

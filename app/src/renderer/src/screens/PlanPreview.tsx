@@ -1,13 +1,18 @@
 /** Plan preview: every step, its agent, tool, risk tier and dependencies, shown before anything can run. */
 import type { Run } from '../../../shared/api'
-import { AgentChip, Icon, RiskBadge, joinKeys } from '../components/ui'
+import { AgentChip, Callout, Icon, RiskBadge, joinKeys } from '../components/ui'
 
 interface PlanPreviewProps {
   run: Run
+  canRun: boolean
+  starting: boolean
+  startError: string | null
+  onRun: () => void
   onDiscard: () => void
 }
 
-export function PlanPreview({ run, onDiscard }: PlanPreviewProps) {
+export function PlanPreview({ run, canRun, starting, startError, onRun, onDiscard }: PlanPreviewProps) {
+  const missing = run.missing_connectors
   const approvals = run.steps.filter((s) => s.requires_approval).map((s) => s.key)
   const parallel = run.steps.filter((s) => s.depends_on.length === 0).map((s) => s.key)
 
@@ -77,14 +82,34 @@ export function PlanPreview({ run, onDiscard }: PlanPreviewProps) {
           <b>This plan only reads and drafts; nothing is sent.</b>
         )}
       </p>
+      {missing.length > 0 && (
+        <Callout tone="warn">
+          <b>Connect {missing.join(', ')} to run this plan.</b>
+          <span className="small">
+            Open <a href="#integrations">Integrations</a>, connect the app, then run the plan from the{' '}
+            <a href={`#workspace/${run.run_id}`}>Execution Workspace</a>.
+          </span>
+        </Callout>
+      )}
+      {startError && (
+        <Callout tone="danger" role="alert">
+          {startError}
+        </Callout>
+      )}
       <div className="row plan-actions">
-        <span className="small muted">Running plans arrives in the next build (Day 2). Nothing will run yet.</span>
-        <button className="btn" type="button" onClick={onDiscard}>
+        <button className="btn" type="button" disabled={starting} onClick={onDiscard}>
           Discard plan
         </button>
-        <button className="btn btn-primary" type="button" disabled title="Execution is built on Day 2">
-          Run plan
-        </button>
+        {canRun && (
+          <button
+            className="btn btn-primary"
+            type="button"
+            disabled={starting || missing.length > 0}
+            onClick={onRun}
+          >
+            {starting ? 'Starting…' : 'Run plan'}
+          </button>
+        )}
       </div>
     </section>
   )

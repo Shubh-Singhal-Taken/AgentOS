@@ -1,5 +1,20 @@
 /** Typed calls to the AgentOS backend through the preload bridge. The main process adds the session token. */
-import type { ApiRequest, ApiResult, HealthData, HttpMethod, LlmStatus, Profile, Role, Run } from '../../../shared/api'
+import type {
+  ApiRequest,
+  ApiResult,
+  Approval,
+  ApprovalStatus,
+  Connector,
+  DecisionRequest,
+  HealthData,
+  HttpMethod,
+  LlmStatus,
+  Profile,
+  Role,
+  Run,
+  RunStatus,
+  ToolInfo
+} from '../../../shared/api'
 
 const ACTIVE_PROFILE_KEY = 'agentos.activeProfile'
 
@@ -16,7 +31,28 @@ export const api = {
   llmStatus: () => call<LlmStatus>('GET', '/api/llm'),
   submitGoal: (profileId: string, goalText: string) => call<Run>('POST', '/api/runs', { goal_text: goalText }, profileId),
   answerClarification: (profileId: string, runId: string, answer: string) =>
-    call<Run>('POST', `/api/runs/${runId}/clarifications`, { answer }, profileId)
+    call<Run>('POST', `/api/runs/${runId}/clarifications`, { answer }, profileId),
+  listRuns: (profileId: string, limit = 20) => call<Run[]>('GET', `/api/runs?limit=${limit}`, undefined, profileId),
+  getRun: (profileId: string, runId: string) => call<Run>('GET', `/api/runs/${runId}`, undefined, profileId),
+  startRun: (profileId: string, runId: string) => call<Run>('POST', `/api/runs/${runId}/start`, undefined, profileId),
+  cancelRun: (profileId: string, runId: string) => call<Run>('POST', `/api/runs/${runId}/cancel`, undefined, profileId),
+  listApprovals: (profileId: string, status?: ApprovalStatus) =>
+    call<Approval[]>('GET', status ? `/api/approvals?status=${status}` : '/api/approvals', undefined, profileId),
+  connectors: (profileId: string) => call<Connector[]>('GET', '/api/connectors', undefined, profileId),
+  tools: () => call<ToolInfo[]>('GET', '/api/tools'),
+  decide: (request: DecisionRequest): Promise<ApiResult<Approval>> => window.agentos.decide(request),
+  notify: (title: string, body: string): Promise<void> => window.agentos.notify({ title, body })
+}
+
+export const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set([
+  'SUCCEEDED',
+  'PARTIALLY_SUCCEEDED',
+  'FAILED',
+  'CANCELLED'
+])
+
+export function isActive(run: Run): boolean {
+  return ['RUNNING', 'WAITING_FOR_APPROVAL', 'RETRYING'].includes(run.status)
 }
 
 export function errorMessage(result: ApiResult<unknown>, fallback: string): string {

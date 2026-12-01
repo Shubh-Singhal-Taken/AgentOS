@@ -1,6 +1,7 @@
 /** Command Center (SCR-02): state a goal, answer a clarifying question if asked, review the validated plan. */
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { ApiResult, LlmStatus, Profile, Run } from '../../../shared/api'
+import { navigate } from '../components/Shell'
 import { Callout } from '../components/ui'
 import { api, describeError, errorMessage } from '../lib/api'
 import { PlanPreview } from './PlanPreview'
@@ -49,6 +50,8 @@ export function CommandCenter({ profile, llm }: CommandCenterProps) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [run, setRun] = useState<Run | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
   const isAuditor = profile.role === 'auditor'
   const isBusy = phase === 'planning'
 
@@ -87,9 +90,24 @@ export function CommandCenter({ profile, llm }: CommandCenterProps) {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) handlePlan()
   }
 
+  async function handleRun(planned: Run): Promise<void> {
+    setStarting(true)
+    setStartError(null)
+    try {
+      const result = await api.startRun(profile.profile_id, planned.run_id)
+      if (result.ok) navigate('workspace', planned.run_id)
+      else setStartError(errorMessage(result, 'The plan could not be started.'))
+    } catch (err: unknown) {
+      setStartError(describeError(err))
+    } finally {
+      setStarting(false)
+    }
+  }
+
   function reset(): void {
     setRun(null)
     setError(null)
+    setStartError(null)
     setPhase('idle')
   }
 
@@ -107,10 +125,10 @@ export function CommandCenter({ profile, llm }: CommandCenterProps) {
         {isAuditor && <Callout tone="info">Auditors can review runs and the audit log, but cannot submit goals.</Callout>}
         {llm && !llm.configured && (
           <Callout tone="warn">
-            <b>{llm.label} is selected but {llm.key_name} is not set.</b>
+            <b>The AI model is not ready.</b>
             <span className="small">
-              Add the key to <span className="mono">backend/.env</span> and restart AgentOS. Planning will not work until
-              then.
+              {llm.problem ?? `${llm.label} is selected but ${llm.key_name} is not set.`} Restart AgentOS after changing{' '}
+              <span className="mono">backend/.env</span>. Planning will not work until then.
             </span>
           </Callout>
         )}
@@ -186,7 +204,16 @@ export function CommandCenter({ profile, llm }: CommandCenterProps) {
             </div>
           </form>
         )}
-        {!isBusy && run?.status === 'PLAN_READY' && <PlanPreview run={run} onDiscard={reset} />}
+        {!isBusy && run?.status === 'PLAN_READY' && (
+          <PlanPreview
+            run={run}
+            canRun={!isAuditor}
+            starting={starting}
+            startError={startError}
+            onRun={() => void handleRun(run)}
+            onDiscard={reset}
+          />
+        )}
         {!isBusy && !run && !error && !isAuditor && (
           <div className="stack">
             <span className="label">Try</span>

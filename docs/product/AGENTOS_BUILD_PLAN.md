@@ -38,6 +38,8 @@
 | Installer | P1 | **P0, Day 5** | You need the .exe |
 | Distribution | — | **Each installation is self-contained.** Every user brings their own API key, Discord bot and accounts. Google sign-in uses your project for up to 100 test users, or the user's own Google OAuth client (entered on the setup screen) | No server and no shared quota. Nothing secret is embedded in the .exe |
 | Persona and journey data | Slack channel `#atlas-dev` | Discord channel `#atlas-dev` | Follows the connector change |
+| Orchestration engine (decided on Day 2) | LangGraph supervisor graph | **Custom execution engine** on the same SQLite database: one coordinator per run, a pool of 4 worker threads for parallel steps, state saved after every step | Approvals, retries and resume rules are the safety core of AgentOS, so they are written as explicit, tested code rather than framework behaviour. It also keeps LangGraph out of the installer. The design is the same as planned: supervisor plan → parallel dispatch → approval pause → verify → final report. The submitted reports name LangGraph; this row records the change |
+| Live updates (decided on Day 2) | Server-Sent Events | **Polling** the local backend about every 0.75 s while a run is active | Simpler and more robust behind the Electron main-process proxy; the backend is on the same PC, so the cost is negligible |
 
 The PRD, traceability matrix and design document will be updated to match these decisions (Day 4 evening, about 30 minutes).
 
@@ -49,7 +51,7 @@ Versions were checked on 1 Dec 2026 and will be pinned in lockfiles.
 |---|---|
 | Desktop shell | Electron 45 + electron-vite 6 + React 19 + TypeScript |
 | Local backend | Python 3.12 (managed by `uv`, inside the project) + FastAPI 0.165 + Uvicorn, bound to `127.0.0.1` with a new session token at every launch |
-| Orchestration | LangGraph 1.2: StateGraph supervisor, `Send` for parallel steps, `interrupt()` for approvals, SQLite checkpointer (`langgraph-checkpoint-sqlite`) |
+| Orchestration | Custom engine (`backend/agentos/orchestration/executor.py`): supervisor plan, dependency-aware parallel dispatch (thread pool of 4), approval pause bound to a SHA-256 payload hash, read-only retries, resume after restart. All state in SQLite. *(Planned as LangGraph 1.2; changed on Day 2, see §2.)* |
 | LLM | LangChain integrations: `langchain-google-genai`, `langchain-groq`, `langchain-ollama`, selected in Settings. Structured (JSON-schema) plan output |
 | Storage | SQLite (WAL) + `sqlite-vec` for memory vectors + `fastembed` (small English embedding model, CPU) |
 | Secrets | Windows Credential Manager through `keyring`. Tokens never reach the renderer, the database or the logs |
@@ -114,19 +116,19 @@ Each day ends with a working demo of that day's scope and a run of the automated
 - **Exit:** typing the W-01 goal shows a validated plan with risk badges. Every step is audited.
 
 ### Day 2 · Thu 3 Dec · Execute, approve, verify
-- LangGraph supervisor graph:
-  - parallel dispatch with `Send` and dependency handling;
-  - checkpoints after every step, with resume after restart;
-  - retry, re-plan and an honest final status.
+- Execution engine (custom, replacing the planned LangGraph graph; see §2):
+  - parallel dispatch with dependency handling;
+  - state saved after every step, with resume after restart (reads are repeated, actions never are);
+  - retry of read steps after transient errors, and an honest final status.
 - **Approval gate:**
-  - `interrupt()` pauses the run;
+  - the step waits in `awaiting_approval` and the run in `WAITING_FOR_APPROVAL`;
   - SHA-256 payload hash with a 15-minute expiry;
   - an edit invalidates the approval;
   - reject means not executed;
   - the hash and role are re-checked at execution.
 - **File connector:** scope switch, Windows Search, read and summarise, move and rename, delete to the Recycle Bin.
 - **Research connector:** Tavily search and fetch, with sources cited.
-- Live run events streamed to the UI (Server-Sent Events) and Windows notifications for approvals.
+- Live run updates in the UI (polling, see §2) and Windows notifications for approvals.
 - **Screens:** Task Execution Workspace, Agent Activity and Orchestration View, Approval Center.
 - **Carried over from the Day 1 code review**, required before any tool runs:
   - The executor recomputes each step's risk tier and approval requirement with the current policy at execution time. It never trusts the values stored at planning time.
