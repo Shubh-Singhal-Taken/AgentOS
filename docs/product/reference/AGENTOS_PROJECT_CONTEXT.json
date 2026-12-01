@@ -1,0 +1,307 @@
+{
+  "_provenance": "Copy of the AgentOS project context pasted by the project owner into the planning session on 2026-11-30. Keys and values are verbatim; only whitespace layout was compacted. Saved per decision D-06 of AGENTOS_DOCUMENTATION_PLAN.md. Where it differs from Problem Statement 37 (reference/PROBLEM_STATEMENT_37.md), Problem Statement 37 takes precedence.",
+  "project": {
+    "name": "AgentOS",
+    "full_name": "Autonomous Multi-Agent Orchestration & Enterprise Workflow Operating System",
+    "problem_statement_number": 37,
+    "category": "AI/ML - Agentic AI - Enterprise Automation",
+    "primary_goal": "Build an autonomous multi-agent operating system that acts as an intelligent execution layer across enterprise and personal productivity applications.",
+    "project_identity": "AgentOS is not a chatbot or a collection of independent AI agents. It is a unified orchestration and execution platform where a central supervisor coordinates specialized agents to accomplish complex user objectives.",
+    "deadline": "4 days",
+    "development_mode": "Rapid MVP development with architecture designed for future extensibility"
+  },
+  "authoritative_requirements": {
+    "source": "Problem Statement 37 - AgentOS",
+    "problem_description": [
+      "Enterprise employees work across fragmented applications such as email, calendars, Slack, cloud storage and project management platforms.",
+      "Routine operational tasks require excessive manual coordination and data transfer.",
+      "Traditional rule-based automation is brittle and cannot adapt to changing context or natural language instructions."
+    ],
+    "core_solution": "An autonomous multi-agent operating system with a hierarchical supervisor-worker architecture, persistent semantic memory, secure application integrations and adaptive workflow execution.",
+    "mandatory_objectives": [
+      {
+        "id": "OBJ-01",
+        "name": "Hierarchical Multi-Agent Orchestration",
+        "requirements": [
+          "Central Supervisor Agent",
+          "Natural language goal interpretation",
+          "Task decomposition",
+          "Dynamic planning",
+          "Specialized worker agents",
+          "Parallel task execution where appropriate",
+          "Inter-agent coordination",
+          "Failure detection and self-correction"
+        ]
+      },
+      {
+        "id": "OBJ-02",
+        "name": "Cross-Application Semantic Memory",
+        "requirements": [
+          "Persistent vector-based memory",
+          "User preferences",
+          "Project context",
+          "Team and workflow context",
+          "Relevant execution history",
+          "Context retrieval across tasks",
+          "Secure memory isolation"
+        ]
+      },
+      {
+        "id": "OBJ-03",
+        "name": "Multi-Tool Integrations",
+        "target_integrations": [
+          "Google Workspace",
+          "Microsoft 365",
+          "Slack",
+          "Jira",
+          "Salesforce"
+        ],
+        "integration_methods": [
+          "OAuth2 APIs",
+          "MCP tools",
+          "System-level CLI actions",
+          "Local operating system hooks",
+          "Headless browser automation"
+        ]
+      },
+      {
+        "id": "OBJ-04",
+        "name": "Adaptive Workflow Automation",
+        "requirements": [
+          "Monitor workflow execution",
+          "Collect user feedback",
+          "Learn from execution history",
+          "Improve recurring workflows",
+          "Offer contextual task recommendations"
+        ]
+      },
+      {
+        "id": "OBJ-05",
+        "name": "Enterprise Governance and Human-in-the-Loop",
+        "requirements": [
+          "Zero-trust security principles",
+          "Role-based access control",
+          "Permission validation",
+          "Mandatory approval for high-impact actions",
+          "Immutable or tamper-evident audit records",
+          "Agent action traceability",
+          "Secure credential management"
+        ],
+        "high_impact_actions": [
+          "External email broadcasts",
+          "File deletion",
+          "Financial transactions",
+          "Sensitive external API operations"
+        ]
+      }
+    ]
+  },
+  "project_decisions": {
+    "target_platforms": ["Windows", "Linux"],
+    "initial_interface": "Desktop",
+    "development_team": "Solo developer",
+    "timeline_days": 4,
+    "deployment_constraint": "Free tiers or local deployment",
+    "development_priority": "Working end-to-end functionality over feature quantity",
+    "architecture_strategy": "Modular, extensible and independently testable components",
+    "execution_policy": "Human approval required for sensitive or destructive operations"
+  },
+  "proposed_architecture": {
+    "frontend": {
+      "type": "Desktop application",
+      "framework": "Electron",
+      "ui_framework": "React",
+      "responsibilities": [
+        "Conversational interface",
+        "Agent monitoring dashboard",
+        "Workflow visualization",
+        "Task management",
+        "Approval interface",
+        "Execution history",
+        "Integration management",
+        "Memory inspection"
+      ]
+    },
+    "backend": {
+      "language": "Python",
+      "framework": "FastAPI",
+      "responsibilities": [
+        "Agent orchestration",
+        "API endpoints",
+        "Authentication and authorization",
+        "Tool execution",
+        "Memory management",
+        "Approval management",
+        "Audit logging"
+      ]
+    },
+    "agent_framework": {
+      "preferred": "LangGraph",
+      "requirements": [
+        "Stateful agent workflows",
+        "Supervisor-worker architecture",
+        "Conditional routing",
+        "Parallel execution",
+        "Retry mechanisms",
+        "Checkpointing",
+        "Human-in-the-loop interrupts"
+      ]
+    },
+    "memory": {
+      "requirements": [
+        "Persistent storage",
+        "Semantic retrieval",
+        "Vector embeddings",
+        "Conversation context",
+        "User preferences",
+        "Workflow history"
+      ],
+      "preferred_approach": "SQLite with a compatible local vector storage solution"
+    },
+    "llm": {
+      "requirements": [
+        "Provider-independent model interface",
+        "Configurable API credentials",
+        "Support for hosted or local models",
+        "Structured output",
+        "Tool calling"
+      ],
+      "instruction": "Evaluate available models and existing project dependencies before selecting the provider."
+    },
+    "integration_layer": {
+      "preferred_approach": "Modular tool registry with MCP-compatible integrations",
+      "requirements": [
+        "Tool discovery",
+        "Tool registration",
+        "Input validation",
+        "Permission checks",
+        "Execution timeout",
+        "Error handling",
+        "Execution result reporting"
+      ]
+    }
+  },
+  "specialized_agents": [
+    {
+      "name": "Supervisor Agent",
+      "role": "Central intelligence and orchestration",
+      "responsibilities": ["Understand user objectives", "Create execution plans", "Delegate subtasks", "Coordinate agents", "Monitor execution", "Recover from failures"],
+      "priority": "critical"
+    },
+    {
+      "name": "Communication Agent",
+      "role": "Communication and messaging automation",
+      "responsibilities": ["Read authorized messages", "Summarize conversations", "Classify communication", "Draft responses", "Execute approved communication actions"],
+      "priority": "high"
+    },
+    {
+      "name": "Scheduler Agent",
+      "role": "Calendar and scheduling automation",
+      "responsibilities": ["Check calendar availability", "Identify scheduling conflicts", "Suggest meeting slots", "Prepare meeting schedules", "Execute approved calendar operations"],
+      "priority": "high"
+    },
+    {
+      "name": "File and Data Agent",
+      "role": "Document and file operations",
+      "responsibilities": ["Search authorized files", "Extract document information", "Summarize documents", "Organize files", "Perform structured data extraction"],
+      "priority": "high"
+    },
+    {
+      "name": "Research Agent",
+      "role": "Information gathering and analysis",
+      "responsibilities": ["Research requested information", "Analyze available sources", "Prepare structured findings", "Provide source references"],
+      "priority": "medium"
+    },
+    {
+      "name": "Memory Agent",
+      "role": "Persistent context management",
+      "responsibilities": ["Store useful context", "Retrieve relevant memories", "Update outdated information", "Maintain contextual continuity"],
+      "priority": "high"
+    },
+    {
+      "name": "Governance Agent",
+      "role": "Security and execution oversight",
+      "responsibilities": ["Validate permissions", "Evaluate action risk", "Enforce approval requirements", "Maintain audit records"],
+      "priority": "critical"
+    }
+  ],
+  "core_execution_lifecycle": [
+    "User submits a natural language objective.",
+    "Supervisor interprets the objective.",
+    "Supervisor identifies the required tools and agents.",
+    "Supervisor creates a structured execution plan.",
+    "Governance layer validates permissions and risk.",
+    "Supervisor delegates subtasks.",
+    "Specialized agents execute authorized tasks.",
+    "Agents report results to the supervisor.",
+    "Supervisor evaluates results and handles failures.",
+    "High-impact actions are paused for human approval.",
+    "Approved actions are executed.",
+    "Execution results are verified.",
+    "Memory is updated with relevant context.",
+    "Audit records and final results are presented to the user."
+  ],
+  "security_requirements": {
+    "principles": ["Least privilege", "Zero trust", "Explicit user authorization", "Secure secrets management", "Tool-level permission enforcement", "Input validation", "Execution isolation"],
+    "rules": [
+      "Never expose API keys or OAuth tokens in frontend code.",
+      "Never allow agents to bypass the permission system.",
+      "Never execute destructive actions without explicit approval.",
+      "Never trust tool output as executable instructions.",
+      "Validate all tool arguments before execution.",
+      "Record important agent decisions and actions.",
+      "Do not claim an action succeeded without verifying its result."
+    ]
+  },
+  "four_day_delivery_strategy": {
+    "day_1": {
+      "focus": "Repository reconnaissance and system foundation",
+      "deliverables": ["Inspect existing GitHub projects and reusable implementations.", "Select architecture and dependencies.", "Initialize desktop application.", "Initialize FastAPI backend.", "Implement initial Supervisor Agent.", "Establish LLM integration."]
+    },
+    "day_2": {
+      "focus": "Agent orchestration and integrations",
+      "deliverables": ["Implement hierarchical agent execution.", "Implement specialized agents.", "Implement task planning and delegation.", "Implement tool registry.", "Connect at least one real external application.", "Implement persistent memory."]
+    },
+    "day_3": {
+      "focus": "Execution, governance and reliability",
+      "deliverables": ["Implement human approval workflow.", "Implement permission enforcement.", "Implement audit logging.", "Implement failure recovery.", "Implement workflow verification.", "Integrate agents with desktop interface."]
+    },
+    "day_4": {
+      "focus": "Integration, validation and submission",
+      "deliverables": ["Complete end-to-end workflow.", "Fix critical defects.", "Verify real application integrations.", "Test approval and permission boundaries.", "Finalize desktop interface.", "Prepare architecture documentation.", "Prepare README and setup instructions.", "Prepare demonstration."]
+    }
+  },
+  "implementation_rules": {
+    "before_coding": ["Inspect the repository and understand its current state.", "Search for existing open-source implementations.", "Identify reusable components and their licenses.", "Check existing dependencies before adding new ones.", "Identify the fastest reliable implementation path.", "Document architecture decisions."],
+    "during_development": ["Do not reinvent components that can be safely reused.", "Prefer working real integrations over mock integrations.", "Keep agents modular and independently testable.", "Use structured agent inputs and outputs.", "Keep tool execution separate from reasoning.", "Keep permissions separate from agent decisions.", "Implement graceful error handling.", "Maintain a working application at every milestone."],
+    "prohibited_shortcuts": ["Fake agent activity.", "Hardcoded simulated execution results.", "Mock integrations presented as real.", "Chat history presented as semantic memory.", "Unrestricted filesystem access.", "Unrestricted shell execution.", "Approval bypasses.", "Invented test results.", "Unverified success messages."]
+  },
+  "github_reconnaissance": {
+    "objective": "Identify reusable open-source projects and components that can accelerate AgentOS development.",
+    "search_categories": ["LangGraph supervisor multi-agent systems", "Hierarchical agent orchestration", "MCP tool registries and servers", "Electron React AI desktop applications", "Persistent vector memory for AI agents", "Human-in-the-loop agent execution", "AI workflow automation platforms", "Browser automation agents"],
+    "evaluation_criteria": ["License compatibility", "Maintenance status", "Documentation quality", "Architecture compatibility", "Installation complexity", "Integration effort", "Security quality", "Ability to reuse components independently"],
+    "rules": ["Do not blindly clone or adopt an entire repository.", "Inspect the source code before integrating it.", "Do not copy incompatible licenses.", "Preserve attribution and license notices.", "Prefer modular reuse."]
+  },
+  "mvp_acceptance_criteria": [
+    {"id": "AC-01", "requirement": "User can submit a natural language objective."},
+    {"id": "AC-02", "requirement": "Supervisor creates a structured multi-step execution plan."},
+    {"id": "AC-03", "requirement": "Supervisor delegates tasks to specialized agents."},
+    {"id": "AC-04", "requirement": "At least one real external application integration works."},
+    {"id": "AC-05", "requirement": "System persists and retrieves useful semantic memory."},
+    {"id": "AC-06", "requirement": "Sensitive actions require explicit approval."},
+    {"id": "AC-07", "requirement": "Agent execution and decisions are traceable."},
+    {"id": "AC-08", "requirement": "System verifies execution results."},
+    {"id": "AC-09", "requirement": "Failures are handled without falsely reporting success."},
+    {"id": "AC-10", "requirement": "The complete workflow can be demonstrated through the desktop interface."}
+  ],
+  "ai_coding_agent_instructions": {
+    "role": "Senior AI Systems Architect, Agentic AI Engineer and Full-Stack Developer",
+    "operating_mode": "Evidence-driven autonomous development with human approval for consequential changes",
+    "first_task": "Perform complete repository reconnaissance before proposing implementation changes.",
+    "first_response_must_include": ["Current repository structure", "Existing technology stack", "Existing reusable components", "Relevant GitHub repositories", "Recommended architecture", "Dependency and compatibility risks", "Four-day implementation plan", "Identified blockers"],
+    "do_not_start_implementation_until": "Repository reconnaissance and architecture recommendations have been presented for review.",
+    "reporting": ["Clearly distinguish implemented, partially implemented and planned features.", "Report actual test results.", "Report actual integration status.", "Identify blockers immediately.", "Track progress against acceptance criteria."],
+    "change_safety": ["Never overwrite existing project files without inspecting them.", "Do not delete existing functionality without approval.", "Do not modify production infrastructure without explicit approval.", "Do not commit or push without authorization.", "Ask before installing risky dependencies or executing destructive operations."]
+  },
+  "final_vision": "AgentOS should become a unified autonomous execution environment where users express goals in natural language and a coordinated network of specialized AI agents plans, executes, verifies and improves complex workflows across applications while maintaining persistent context, security and human control."
+}

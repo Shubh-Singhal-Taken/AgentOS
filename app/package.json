@@ -1,0 +1,28 @@
+{
+  "name": "agentos",
+  "productName": "AgentOS",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AgentOS: governed multi-agent execution for the desktop",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "smoke": "electron-vite build && electron . --smoke"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "electron-vite": "6.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

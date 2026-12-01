@@ -1,0 +1,136 @@
+/* Design tokens from the approved prototype (docs/product/prototype/styles.css). Day 1 adds the full component set. */
+:root {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --border: #d7dde6;
+  --fg: #131a24;
+  --fg-muted: #586274;
+  --accent: #2f55d4;
+  --accent-fg: #ffffff;
+  --ok: #1d7a4e;
+  --ok-bg: #e2f3e9;
+  --danger: #b42318;
+  --danger-bg: #fde8e6;
+  --shadow-1: 0 4px 16px rgb(19 26 36 / 0.08);
+  --font-ui: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Segoe UI Semibold', 'Segoe UI', system-ui, sans-serif;
+  --r-control: 6px;
+  --r-panel: 10px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1218;
+    --surface: #151a22;
+    --border: #2a3341;
+    --fg: #e6eaf1;
+    --fg-muted: #9ba6b8;
+    --accent: #7c9bff;
+    --accent-fg: #0e1218;
+    --ok: #4cc38a;
+    --ok-bg: #12291e;
+    --danger: #ff7a6e;
+    --danger-bg: #341719;
+    --shadow-1: 0 4px 16px rgb(0 0 0 / 0.4);
+    color-scheme: dark;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 var(--font-ui);
+}
+
+.boot {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+.boot__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.boot__brand h1 {
+  margin: 0;
+  font: 600 28px/1.2 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.boot__mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-panel);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: 700 20px/1 var(--font-display);
+  box-shadow: var(--shadow-1);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-weight: 500;
+}
+
+.status__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status--connected {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.status--unreachable {
+  border-color: transparent;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.boot__reason {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .status--checking .status__dot {
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}

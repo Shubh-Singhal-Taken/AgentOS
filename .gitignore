@@ -1,0 +1,28 @@
+# Dependencies and environments
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Build output
+app/out/
+app/dist/
+packaging/build/
+packaging/dist/
+*.spec.bak
+
+# Secrets and local data (never commit)
+.env
+*.env
+!.env.example
+client_secret*.json
+*.sqlite
+*.sqlite3
+*.db
+
+# Tool caches
+.pytest_cache/
+.impeccable/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
