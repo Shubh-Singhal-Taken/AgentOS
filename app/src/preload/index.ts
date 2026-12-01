@@ -3,7 +3,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentOsBridge } from '../shared/api'
 
 const bridge: AgentOsBridge = {
-  health: () => ipcRenderer.invoke('agentos:health')
+  health: () => ipcRenderer.invoke('agentos:health'),
+  api: (request) => ipcRenderer.invoke('agentos:api', request)
 }
 
 contextBridge.exposeInMainWorld('agentos', bridge)

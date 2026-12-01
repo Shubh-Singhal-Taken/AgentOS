@@ -128,6 +128,10 @@ Each day ends with a working demo of that day's scope and a run of the automated
 - **Research connector:** Tavily search and fetch, with sources cited.
 - Live run events streamed to the UI (Server-Sent Events) and Windows notifications for approvals.
 - **Screens:** Task Execution Workspace, Agent Activity and Orchestration View, Approval Center.
+- **Carried over from the Day 1 code review**, required before any tool runs:
+  - The executor recomputes each step's risk tier and approval requirement with the current policy at execution time. It never trusts the values stored at planning time.
+  - It fills in templates, re-validates the arguments against the tool's schema, and only then computes the approval payload hash.
+  - Approvals are confirmed in the main process (a native confirmation), not only through the renderer's profile header.
 - **Tests:** approval negative tests, which must block 100%; failure injection (timeout, malformed output, retry exhaustion); kill-and-resume.
 - **Trial package build** (PyInstaller + electron-builder), so installer problems surface early rather than on Day 5.
 - **Exit:** a files-and-research goal runs in parallel, pauses for a delete approval, and ends with a verified result.
@@ -229,6 +233,8 @@ I'll generate the synthetic Project Atlas data (notes folder, team facts), and y
 | Prompt injection through email or Discord content | Medium | Content treated as data; policy outside the LLM; approval for every write and send |
 | PyInstaller or electron-builder packaging issues on the last day | Medium | A trial package build at the end of Day 2, not first on Day 5 |
 | Low RAM during development | Medium | One app at a time; no local model during development |
+| Profiles are not authenticated: anyone using the same Windows account can pick any profile, including the Admin (found in the Day 1 review) | Accepted for the MVP | Windows accounts separate people. Profiles separate roles and memory within one account. This is documented in the app. Approvals get a main-process confirmation on Day 2. An Admin PIN is a post-MVP option |
+| The audit log can be rewritten by someone with direct access to the database file | Low | The database refuses edits and deletes (triggers), and Verify chain detects partial edits. A keyed hash or an external anchor is post-MVP |
 
 ## 12. Approval
 

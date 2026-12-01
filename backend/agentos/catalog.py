@@ -1,0 +1,156 @@
+"""Tool catalog: every action an agent can take, with its owning agent, connector, default risk tier and typed
+arguments. The planner may only use tools listed here; executors are attached per connector (Days 2-4).
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Annotated, Any, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+from agentos.governance import RiskTier
+
+AgentName = Literal["communication", "scheduler", "file_data", "research", "memory"]
+MemoryType = Literal["preference", "project", "team", "episode", "feedback"]
+
+EmailAddress = Annotated[str, StringConstraints(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)]
+Text = Annotated[str, StringConstraints(min_length=1, max_length=300)]
+MAX_RECIPIENTS = 20
+MAX_EMAIL_BODY = 20_000
+DISCORD_MESSAGE_LIMIT = 2_000
+
+
+class ToolArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FilesSearchArgs(ToolArgs):
+    query: Text
+    folder: str | None = None
+    max_results: int = Field(20, ge=1, le=100)
+
+
+class FilesPathArgs(ToolArgs):
+    path: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+
+
+class FilesMoveArgs(ToolArgs):
+    source: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+    destination: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
+
+
+class WebSearchArgs(ToolArgs):
+    query: Text
+    max_results: int = Field(5, ge=1, le=10)
+
+
+class WebFetchArgs(ToolArgs):
+    url: Annotated[str, StringConstraints(pattern=r"^https?://\S+$", max_length=2000)]
+
+
+class GmailSearchArgs(ToolArgs):
+    query: Text
+    max_results: int = Field(10, ge=1, le=50)
+
+
+class GmailReadArgs(ToolArgs):
+    message_id: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class GmailComposeArgs(ToolArgs):
+    to: list[EmailAddress] = Field(min_length=1, max_length=MAX_RECIPIENTS)
+    cc: list[EmailAddress] = Field(default_factory=list, max_length=MAX_RECIPIENTS)
+    subject: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    body: Annotated[str, StringConstraints(min_length=1, max_length=MAX_EMAIL_BODY)]
+
+
+class CalendarFreeBusyArgs(ToolArgs):
+    attendees: list[EmailAddress] = Field(min_length=1, max_length=MAX_RECIPIENTS)
+    time_min: AwareDatetime
+    time_max: AwareDatetime
+    duration_minutes: int = Field(ge=5, le=480)
+
+
+class CalendarCreateEventArgs(ToolArgs):
+    title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    start: AwareDatetime
+    end: AwareDatetime
+    attendees: list[EmailAddress] = Field(default_factory=list, max_length=MAX_RECIPIENTS)
+    description: str = Field("", max_length=8_000)
+
+
+class DiscordReadArgs(ToolArgs):
+    channel: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    limit: int = Field(50, ge=1, le=100)
+
+
+class DiscordPostArgs(ToolArgs):
+    channel: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    content: Annotated[str, StringConstraints(min_length=1, max_length=DISCORD_MESSAGE_LIMIT)]
+
+
+class MemorySearchArgs(ToolArgs):
+    query: Text
+    type: MemoryType | None = None
+    limit: int = Field(5, ge=1, le=20)
+
+
+class MemorySaveArgs(ToolArgs):
+    type: MemoryType
+    content: Annotated[str, StringConstraints(min_length=1, max_length=2_000)]
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    agent: AgentName
+    connector: str
+    risk: RiskTier
+    description: str
+    args_model: type[ToolArgs]
+
+    def to_public(self) -> dict[str, Any]:
+        return {"name": self.name, "agent": self.agent, "connector": self.connector, "risk": self.risk.value,
+                "description": self.description, "args_schema": self.args_model.model_json_schema()}
+
+
+class Catalog:
+    def __init__(self, specs: Mapping[str, ToolSpec]) -> None:
+        self._specs = MappingProxyType(dict(specs))
+
+    def get(self, name: str) -> ToolSpec | None:
+        return self._specs.get(name)
+
+    def __iter__(self) -> Iterator[ToolSpec]:
+        return iter(self._specs.values())
+
+    def __len__(self) -> int:
+        return len(self._specs)
+
+
+_R, _W, _H = RiskTier.READ, RiskTier.WRITE, RiskTier.HIGH_IMPACT
+
+_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec("files.search", "file_data", "files", _R, "Find files by name or content (Windows Search) within the allowed scope.", FilesSearchArgs),
+    ToolSpec("files.read", "file_data", "files", _R, "Read the text of one file within the allowed scope.", FilesPathArgs),
+    ToolSpec("files.move", "file_data", "files", _W, "Move or rename a file within the allowed scope.", FilesMoveArgs),
+    ToolSpec("files.delete", "file_data", "files", _H, "Move a file to the Recycle Bin (never a permanent delete).", FilesPathArgs),
+    ToolSpec("web.search", "research", "web", _R, "Search the web and return titles, URLs and snippets.", WebSearchArgs),
+    ToolSpec("web.fetch", "research", "web", _R, "Fetch the readable text of one web page.", WebFetchArgs),
+    ToolSpec("gmail.search", "communication", "google", _R, "Search the user's Gmail with a Gmail query.", GmailSearchArgs),
+    ToolSpec("gmail.read", "communication", "google", _R, "Read one Gmail message by ID.", GmailReadArgs),
+    ToolSpec("gmail.draft", "communication", "google", _W, "Create a Gmail draft (nothing is sent).", GmailComposeArgs),
+    ToolSpec("gmail.send", "communication", "google", _H, "Send an email from the user's Gmail.", GmailComposeArgs),
+    ToolSpec("calendar.freebusy", "scheduler", "google", _R, "Find free time slots for attendees in a time window.", CalendarFreeBusyArgs),
+    ToolSpec("calendar.create_event", "scheduler", "google", _H, "Create a Google Calendar event and invite attendees.", CalendarCreateEventArgs),
+    ToolSpec("discord.read_channel", "communication", "discord", _R, "Read recent messages from a Discord channel.", DiscordReadArgs),
+    ToolSpec("discord.post_message", "communication", "discord", _H, "Post a message to a Discord channel.", DiscordPostArgs),
+    ToolSpec("memory.search", "memory", "memory", _R, "Search the user's saved preferences, projects, team facts and history.", MemorySearchArgs),
+    ToolSpec("memory.save", "memory", "memory", _W, "Save a preference, project fact, team fact or note for later runs.", MemorySaveArgs),
+)
+
+
+def default_catalog() -> Catalog:
+    return Catalog({spec.name: spec for spec in _SPECS})

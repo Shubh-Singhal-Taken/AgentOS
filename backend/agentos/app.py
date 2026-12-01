@@ -2,23 +2,35 @@
 
 The Electron main process generates the token at every launch, passes it in AGENTOS_TOKEN, and sends it in the
 X-AgentOS-Token header on every request. The renderer never sees it. Every route, including unknown ones,
-answers 401 without it.
+answers 401 without it. All errors use the envelope {ok: false, error: {class, message}}.
 """
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from agentos.api import PROFILE_HEADER, ApiError, router
+from agentos.orchestration.states import InvalidTransition
+from agentos.services import AppServices
 
 VERSION = "0.1.0"
 TOKEN_HEADER = "x-agentos-token"
 MIN_TOKEN_LENGTH = 32
 DEFAULT_PORT = 8765
 LOOPBACK = "127.0.0.1"
+MAX_VALIDATION_DETAILS = 3
+
+__all__ = ["PROFILE_HEADER", "TOKEN_HEADER", "VERSION", "Settings", "create_app"]
+
+log = logging.getLogger("agentos")
 
 
 @dataclass(frozen=True)
@@ -39,8 +51,44 @@ def error_response(status: int, error_class: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"ok": False, "error": {"class": error_class, "message": message}})
 
 
-def create_app(settings: Settings) -> FastAPI:
+def _validation_message(exc: RequestValidationError) -> str:
+    parts = []
+    for err in exc.errors()[:MAX_VALIDATION_DETAILS]:
+        field = ".".join(str(p) for p in err.get("loc", ()) if p not in ("body", "query", "path"))
+        parts.append(f"{field}: {err.get('msg', 'invalid')}" if field else str(err.get("msg", "invalid")))
+    return "; ".join(parts) or "The request was not valid."
+
+
+def _register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ApiError)
+    async def api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return error_response(exc.status, exc.error_class, exc.message)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return error_response(422, "validation", _validation_message(exc))
+
+    @app.exception_handler(InvalidTransition)
+    async def state_conflict(_: Request, exc: InvalidTransition) -> JSONResponse:
+        return error_response(409, "conflict", f"{exc} Refresh to see the run's current state.")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_: Request, exc: StarletteHTTPException) -> JSONResponse:
+        error_class = "not_found" if exc.status_code == 404 else "http"
+        return error_response(exc.status_code, error_class, str(exc.detail))
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return error_response(500, "internal", "Something went wrong in the AgentOS backend. Details are in its log.")
+
+
+def create_app(settings: Settings, services: AppServices | None = None) -> FastAPI:
     app = FastAPI(title="AgentOS backend", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.services = services or AppServices.default()
+    recovered = app.state.services.planning.recover_interrupted()
+    if recovered:
+        log.warning("Marked %d run(s) interrupted by the last shutdown as failed.", recovered)
     expected = settings.token.encode()
 
     @app.middleware("http")
@@ -54,4 +102,6 @@ def create_app(settings: Settings) -> FastAPI:
     async def health() -> dict[str, object]:
         return {"ok": True, "data": {"status": "ok", "version": VERSION}}
 
+    _register_error_handlers(app)
+    app.include_router(router)
     return app
