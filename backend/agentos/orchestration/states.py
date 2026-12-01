@@ -32,7 +32,7 @@ ALLOWED: dict[RunStatus, frozenset[RunStatus]] = {
         RunStatus.FAILED, RunStatus.CANCELLED,
     }),
     RunStatus.WAITING_FOR_APPROVAL: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
-    RunStatus.RETRYING: frozenset({RunStatus.RUNNING}),
+    RunStatus.RETRYING: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
     RunStatus.SUCCEEDED: frozenset(),
     RunStatus.PARTIALLY_SUCCEEDED: frozenset(),
     RunStatus.FAILED: frozenset(),

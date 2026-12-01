@@ -62,6 +62,7 @@ class PlanRequest:
     tools: tuple[ToolSpec, ...]
     previous_errors: tuple[str, ...]
     local_time: str
+    unconnected: tuple[str, ...] = ()  # labels of apps whose tools exist but are not connected yet
 
 
 class PlanGenerator(Protocol):
@@ -83,11 +84,23 @@ class StepView:
     risk_tier: str
     requires_approval: bool
     status: str
+    summary: str | None = None
+    verification: str | None = None
+    error: dict[str, Any] | None = None
+    attempts: int = 0
+    started_at: str | None = None
+    finished_at: str | None = None
+    output: Any = None
 
-    def to_dict(self) -> dict[str, Any]:
-        return {"key": self.key, "title": self.title, "agent": self.agent, "tool": self.tool, "args": self.args,
+    def to_dict(self, include_output: bool = True) -> dict[str, Any]:
+        data = {"key": self.key, "title": self.title, "agent": self.agent, "tool": self.tool, "args": self.args,
                 "depends_on": list(self.depends_on), "expected_outcome": self.expected_outcome,
-                "risk_tier": self.risk_tier, "requires_approval": self.requires_approval, "status": self.status}
+                "risk_tier": self.risk_tier, "requires_approval": self.requires_approval, "status": self.status,
+                "summary": self.summary, "verification": self.verification, "error": self.error,
+                "attempts": self.attempts, "started_at": self.started_at, "finished_at": self.finished_at}
+        if include_output:
+            data["output"] = self.output
+        return data
 
 
 @dataclass(frozen=True)
@@ -104,13 +117,17 @@ class RunView:
     error_class: str | None
     created_at: str
     updated_at: str
+    final_report: dict[str, Any] | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, include_outputs: bool = True) -> dict[str, Any]:
         return {"run_id": self.run_id, "profile_id": self.profile_id, "goal_text": self.goal_text,
                 "status": self.status.value, "summary": self.summary, "clarifying_question": self.clarifying_question,
                 "clarifications": [{"question": q, "answer": a} for q, a in self.clarifications],
-                "steps": [s.to_dict() for s in self.steps], "errors": list(self.errors),
-                "error_class": self.error_class, "created_at": self.created_at, "updated_at": self.updated_at}
+                "steps": [s.to_dict(include_outputs) for s in self.steps], "errors": list(self.errors),
+                "error_class": self.error_class, "created_at": self.created_at, "updated_at": self.updated_at,
+                "final_report": self.final_report, "started_at": self.started_at, "finished_at": self.finished_at}
 
 
 def _local_time() -> str:
@@ -121,21 +138,29 @@ def _actor(profile: Profile) -> str:
     return f"profile:{profile.profile_id}"
 
 
+def _loads(raw: str | None) -> Any:
+    return json.loads(raw) if raw else None
+
+
 def _step_from_row(row: sqlite3.Row) -> StepView:
     return StepView(row["step_key"], row["title"], row["agent"], row["tool"], json.loads(row["args_json"]),
                     tuple(json.loads(row["depends_on_json"])), row["expected_outcome"], row["risk_tier"],
-                    bool(row["requires_approval"]), row["status"])
+                    bool(row["requires_approval"]), row["status"], summary=row["summary"],
+                    verification=row["verification"], error=_loads(row["error_json"]), attempts=row["attempts"],
+                    started_at=row["started_at"], finished_at=row["finished_at"], output=_loads(row["result_json"]))
 
 
 class PlanningService:
     def __init__(self, db: Database, audit: AuditLog, catalog: Catalog, policy: Policy,
-                 generator_factory: GeneratorFactory, clock: Callable[[], str] = _local_time) -> None:
+                 generator_factory: GeneratorFactory, clock: Callable[[], str] = _local_time,
+                 unconnected: Callable[[], tuple[str, ...]] = tuple) -> None:
         self.db = db
         self.audit = audit
         self.catalog = catalog
         self.policy = policy
         self.generator_factory = generator_factory
         self.clock = clock
+        self.unconnected = unconnected
 
     # ---- public API -------------------------------------------------------------------------------------------
 
@@ -173,7 +198,7 @@ class PlanningService:
             self.audit.append("clarification.answered", actor=_actor(profile), run_id=run_id,
                               profile_id=profile.profile_id,
                               payload={"question": run.clarifying_question, "answer": text})
-            self._move(run_id, RunStatus.PLANNING, _actor(profile))
+            self.move(run_id, RunStatus.PLANNING, _actor(profile))
         return self._plan(run_id, profile, move_to_planning=False)
 
     def recover_interrupted(self) -> int:
@@ -196,6 +221,8 @@ class PlanningService:
             clarifications=tuple((q, a) for q, a in json.loads(row["clarifications_json"])),
             steps=tuple(_step_from_row(s) for s in steps), errors=tuple(json.loads(row["errors_json"])),
             error_class=row["error_class"], created_at=row["created_at"], updated_at=row["updated_at"],
+            final_report=_loads(row["final_report_json"]), started_at=row["started_at"],
+            finished_at=row["finished_at"],
         )
 
     def list_runs(self, profile: Profile, limit: int = 20) -> list[RunView]:
@@ -213,7 +240,7 @@ class PlanningService:
 
     def _plan(self, run_id: str, profile: Profile, move_to_planning: bool = True) -> RunView:
         if move_to_planning:
-            self._move(run_id, RunStatus.PLANNING, _actor(profile))
+            self.move(run_id, RunStatus.PLANNING, _actor(profile))
         run = self._require(run_id)
         try:
             result, errors = self._draft_and_validate(run, profile)
@@ -234,8 +261,10 @@ class PlanningService:
         """Return (valid result, ()) or (None, errors of the last attempt) after one repair attempt."""
         generator = self.generator_factory()
         errors: tuple[str, ...] = ()
+        unconnected = self.unconnected()
         for attempt in range(1, MAX_PLAN_ATTEMPTS + 1):
-            request = PlanRequest(run.goal_text, run.clarifications, tuple(self.catalog), errors, self.clock())
+            request = PlanRequest(run.goal_text, run.clarifications, tuple(self.catalog), errors, self.clock(),
+                                  unconnected)
             try:
                 result = validate_plan(generator.generate(request), self.catalog, self.policy, profile.role)
             except DraftInvalid as exc:
@@ -253,7 +282,7 @@ class PlanningService:
                         (result.clarifying_question, result.summary, utc_now(), run_id))
         self.audit.append("clarification.requested", actor=SUPERVISOR, run_id=run_id,
                           payload={"question": result.clarifying_question})
-        self._move(run_id, RunStatus.CLARIFYING, SUPERVISOR)
+        self.move(run_id, RunStatus.CLARIFYING, SUPERVISOR)
         return self._require(run_id)
 
     def _accept(self, run_id: str, result: PlanValidation) -> RunView:
@@ -274,7 +303,7 @@ class PlanningService:
             "steps": [{"key": s.key, "agent": s.agent, "tool": s.tool, "risk_tier": s.risk_tier.value,
                        "requires_approval": s.requires_approval} for s in result.steps],
         })
-        self._move(run_id, RunStatus.PLAN_READY, SUPERVISOR)
+        self.move(run_id, RunStatus.PLAN_READY, SUPERVISOR)
         return self._require(run_id)
 
     def _fail(self, run_id: str, error_class: str, errors: tuple[str, ...], event: str) -> RunView:
@@ -282,12 +311,13 @@ class PlanningService:
                         (json.dumps(list(errors)), error_class, utc_now(), run_id))
         self.audit.append(event, actor=SUPERVISOR, run_id=run_id,
                           payload={"error_class": error_class, "errors": list(errors)})
-        self._move(run_id, RunStatus.FAILED, SUPERVISOR)
+        self.move(run_id, RunStatus.FAILED, SUPERVISOR)
         return self._require(run_id)
 
     # ---- helpers ----------------------------------------------------------------------------------------------
 
-    def _move(self, run_id: str, target: RunStatus, actor: str) -> None:
+    def move(self, run_id: str, target: RunStatus, actor: str) -> None:
+        """Change a run's status if the state machine allows it, and audit the change."""
         with self.db.transaction() as conn:
             row = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             current = RunStatus(row["status"])

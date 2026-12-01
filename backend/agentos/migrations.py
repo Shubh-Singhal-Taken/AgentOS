@@ -119,4 +119,24 @@ MIGRATIONS: list[tuple[int, str]] = [
         END;
         """,
     ),
+    (
+        3,
+        """
+        -- Day 2: execution. Step results, errors and timing; the run's final report; edited approvals.
+        ALTER TABLE plan_steps ADD COLUMN summary TEXT;
+        ALTER TABLE plan_steps ADD COLUMN verification TEXT;
+        ALTER TABLE plan_steps ADD COLUMN error_json TEXT;
+        ALTER TABLE plan_steps ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE plan_steps ADD COLUMN started_at TEXT;
+        ALTER TABLE plan_steps ADD COLUMN finished_at TEXT;
+
+        ALTER TABLE runs ADD COLUMN final_report_json TEXT;
+        ALTER TABLE runs ADD COLUMN started_at TEXT;
+        ALTER TABLE runs ADD COLUMN finished_at TEXT;
+
+        ALTER TABLE approvals ADD COLUMN edited_from TEXT;
+        CREATE INDEX idx_approvals_run ON approvals(run_id, step_key);
+        CREATE INDEX idx_tool_calls_run ON tool_calls(run_id, step_key);
+        """,
+    ),
 ]
