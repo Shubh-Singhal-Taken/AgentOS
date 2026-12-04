@@ -16,6 +16,10 @@ from agentos.orchestration.approvals import ApprovalError, ApprovalView
 from agentos.orchestration.planner import PlanningError, RunView
 from agentos.profiles import Profile
 from agentos.services import AppServices
+from agentos.tools.base import ToolError
+from agentos.tools.discord import KEY_NAME as DISCORD_KEY
+from agentos.tools.google_auth import SCOPE_LABELS
+from agentos.tools.setup import Connections
 
 PROFILE_HEADER = "x-agentos-profile"
 # Set only by the Electron main process, after the person confirms the action in a native dialog. Its value must be
@@ -265,10 +269,103 @@ def decide_approval(approval_id: Annotated[str, Path(pattern=RUN_ID_PATTERN)], b
     return ok(approval_data(services, approval, {}))
 
 
-@router.get("/connectors")
-def list_connectors(services: Services, acting: Acting) -> JSONResponse:
+def connectors_data(services: AppServices, acting: Profile) -> list[dict[str, Any]]:
+    """Connector status for everyone; the Google account address and the client file path only for Admins."""
     tools_by_connector: dict[str, list[str]] = {}
     for spec in services.catalog:
         tools_by_connector.setdefault(spec.connector, []).append(spec.name)
-    return ok([{**state.to_dict(), "tools": tools_by_connector.get(state.name, [])}
-               for state in services.registry.connector_states()])
+    admin = acting.role.can_manage
+    data = []
+    for state in services.registry.connector_states():
+        entry = {**state.to_dict(), "tools": tools_by_connector.get(state.name, []), "can_connect": False}
+        if services.connections is not None and state.name == "google":
+            google = services.connections.google
+            entry |= {"can_connect": True, "scopes": list(SCOPE_LABELS),
+                      "account": google.account() if admin else None,
+                      "client_path": google.client_path() if admin else None}
+            if not admin and state.ready:
+                entry["detail"] = "Connected"
+        if services.connections is not None and state.name == "discord":
+            entry |= {"can_connect": True}
+        data.append(entry)
+    return data
+
+
+def _connections(services: AppServices, acting: Profile) -> Connections:
+    if not acting.role.can_manage:
+        raise ApiError(403, "forbidden", "Only an Admin can connect or disconnect apps.")
+    if services.connections is None:
+        raise ApiError(409, "unavailable", "Connecting apps is not available in this build.")
+    return services.connections
+
+
+def _audit_connector(services: AppServices, acting: Profile, event: str, connector: str, **details: Any) -> None:
+    services.audit.append(event, actor=f"profile:{acting.profile_id}", profile_id=acting.profile_id,
+                          payload={"connector": connector, **details})
+
+
+class GoogleClientBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+
+
+class DiscordTokenBody(BaseModel):
+    token: str = Field(min_length=20, max_length=200, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+@router.get("/connectors")
+def list_connectors(services: Services, acting: Acting) -> JSONResponse:
+    return ok(connectors_data(services, acting))
+
+
+@router.post("/connectors/google/client")
+def set_google_client(body: GoogleClientBody, services: Services, acting: Acting) -> JSONResponse:
+    google = _connections(services, acting).google
+    try:
+        google.set_client_path(body.path)
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
+    _audit_connector(services, acting, "connector.configured", "google")
+    return ok(connectors_data(services, acting))
+
+
+@router.post("/connectors/google/connect")
+def connect_google(services: Services, acting: Acting) -> JSONResponse:
+    google = _connections(services, acting).google
+    try:
+        google.start_sign_in()
+    except ValueError as exc:
+        raise ApiError(409, "not_configured", str(exc)) from exc
+    _audit_connector(services, acting, "connector.sign_in_started", "google")
+    return ok(connectors_data(services, acting), 202)
+
+
+@router.post("/connectors/google/disconnect")
+def disconnect_google(services: Services, acting: Acting) -> JSONResponse:
+    note = _connections(services, acting).google.disconnect()
+    _audit_connector(services, acting, "connector.disconnected", "google", revoke_confirmed=note is None)
+    return ok({"note": note, "connectors": connectors_data(services, acting)})
+
+
+@router.post("/connectors/discord/token")
+def connect_discord(body: DiscordTokenBody, services: Services, acting: Acting) -> JSONResponse:
+    connections = _connections(services, acting)
+    try:
+        bot = connections.discord.whoami(token=body.token)
+    except ToolError as exc:
+        raise ApiError(422, "validation", f"Discord did not accept that token: {exc.message}") from exc
+    try:
+        connections.write_secret(DISCORD_KEY, body.token)
+    except Exception as exc:  # Credential Manager refused the write: say so without echoing the token
+        raise ApiError(500, "storage", "Windows Credential Manager could not save the token. Try again.") from exc
+    _audit_connector(services, acting, "connector.connected", "discord", bot=bot)
+    return ok({"bot": bot, "connectors": connectors_data(services, acting)})
+
+
+@router.post("/connectors/discord/disconnect")
+def disconnect_discord(services: Services, acting: Acting) -> JSONResponse:
+    connections = _connections(services, acting)
+    connections.delete_secret(DISCORD_KEY)
+    _audit_connector(services, acting, "connector.disconnected", "discord")
+    still_set = bool(connections.read_secret(DISCORD_KEY))
+    note = f"{DISCORD_KEY} is still set in backend/.env; remove it there to disconnect fully." if still_set else None
+    return ok({"note": note, "connectors": connectors_data(services, acting)})

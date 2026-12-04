@@ -39,6 +39,15 @@ export const api = {
   listApprovals: (profileId: string, status?: ApprovalStatus) =>
     call<Approval[]>('GET', status ? `/api/approvals?status=${status}` : '/api/approvals', undefined, profileId),
   connectors: (profileId: string) => call<Connector[]>('GET', '/api/connectors', undefined, profileId),
+  setGoogleClient: (profileId: string, path: string) =>
+    call<Connector[]>('POST', '/api/connectors/google/client', { path }, profileId),
+  connectGoogle: (profileId: string) => call<Connector[]>('POST', '/api/connectors/google/connect', undefined, profileId),
+  disconnectGoogle: (profileId: string) =>
+    call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/google/disconnect', undefined, profileId),
+  connectDiscord: (profileId: string, token: string) =>
+    call<{ bot: string; connectors: Connector[] }>('POST', '/api/connectors/discord/token', { token }, profileId),
+  disconnectDiscord: (profileId: string) =>
+    call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/discord/disconnect', undefined, profileId),
   tools: () => call<ToolInfo[]>('GET', '/api/tools'),
   decide: (request: DecisionRequest): Promise<ApiResult<Approval>> => window.agentos.decide(request),
   notify: (title: string, body: string): Promise<void> => window.agentos.notify({ title, body })

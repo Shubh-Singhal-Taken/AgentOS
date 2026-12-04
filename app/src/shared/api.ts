@@ -169,6 +169,12 @@ export interface Connector {
   ready: boolean
   detail: string
   tools: string[]
+  /** True for apps that can be connected from the Integrations screen (Google, Discord). */
+  can_connect: boolean
+  /** Google only: the permissions AgentOS asks for, the signed-in account and the OAuth client file in use. */
+  scopes?: string[]
+  account?: string | null
+  client_path?: string | null
 }
 
 export interface ToolInfo {

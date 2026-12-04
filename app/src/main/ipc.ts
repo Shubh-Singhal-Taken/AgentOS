@@ -28,7 +28,9 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['POST', new RegExp(`^/api/runs/${HEX_ID}/(start|cancel)$`)],
   ['GET', new RegExp(`^/api/approvals(\\?${APPROVAL_QUERY}(&${APPROVAL_QUERY})*)?$`)],
   ['GET', new RegExp(`^/api/approvals/${HEX_ID}$`)],
-  ['GET', /^\/api\/connectors$/]
+  ['GET', /^\/api\/connectors$/],
+  ['POST', /^\/api\/connectors\/google\/(client|connect|disconnect)$/],
+  ['POST', /^\/api\/connectors\/discord\/(token|disconnect)$/]
   // Approval decisions are deliberately absent: they go through agentos:decide (native confirmation, see decide.ts).
 ]
 
