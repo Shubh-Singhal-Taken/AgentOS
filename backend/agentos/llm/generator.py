@@ -28,8 +28,12 @@ Rules:
 3. Name steps S1, S2, ... in order, at most {MAX_STEPS} steps.
 4. To use an earlier step's output, write {{{{S2.output}}}} (or {{{{S3.output.start}}}} for one field) inside an argument,
    and list that step in depends_on. Never invent facts you do not have; read them with a tool first.
+   Each tool lists what it Returns; only use fields that exist there. A list output is indexed from 0, for
+   example {{{{S1.output.0.path}}}} for the first search result.
    A reasoning step answers in text. If a later step uses fields of it, its expected_outcome must say
    "JSON object with fields ..." and name them, for example "JSON object with fields start, end".
+   A reasoning step receives the full outputs of the steps it depends on, so it can read file text, emails or
+   messages directly; do not add steps just to copy data.
 5. Steps that do not depend on each other run in parallel, so gather information in independent steps.
 6. args_json must be a JSON object, as a string, that matches the tool's arguments exactly.
 7. Ask one clarifying question (needs_clarification true, steps empty) only if the goal cannot be planned without it,
@@ -86,7 +90,9 @@ def _describe_tool(spec: ToolSpec) -> str:
     schema = spec.args_model.model_json_schema()
     properties = {name: {k: v for k, v in prop.items() if k != "title"} for name, prop in schema.get("properties", {}).items()}
     arguments = json.dumps({"properties": properties, "required": schema.get("required", [])}, separators=(",", ":"))
-    return f"- {spec.name} (agent: {spec.agent}, risk: {spec.risk.value}): {spec.description} Arguments: {arguments}"
+    returns = f" Returns: {spec.returns}." if spec.returns else ""
+    return (f"- {spec.name} (agent: {spec.agent}, risk: {spec.risk.value}): {spec.description} "
+            f"Arguments: {arguments}{returns}")
 
 
 def build_messages(request: PlanRequest) -> list[BaseMessage]:

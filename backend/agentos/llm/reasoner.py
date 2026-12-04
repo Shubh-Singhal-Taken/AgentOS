@@ -46,6 +46,10 @@ def build_reasoning_messages(request: ReasoningRequest) -> list[BaseMessage]:
         parts += ["", f"Input from {item.key} ({item.title}):", "<data>", text, "</data>"]
     if not request.inputs:
         parts += ["", "There are no inputs from earlier steps."]
+    if request.required_fields:
+        parts += ["", f"Answer with only one JSON object with exactly these fields: {', '.join(request.required_fields)}. "
+                      "Later steps use them as they are. Write date-times in ISO 8601 with the user's UTC offset, "
+                      "and plain text (not Markdown) for messages and email bodies."]
     return [SystemMessage(SYSTEM_PROMPT), HumanMessage("\n".join(parts))]
 
 

@@ -15,7 +15,9 @@ from agentos.governance import RiskTier
 AgentName = Literal["communication", "scheduler", "file_data", "research", "memory"]
 MemoryType = Literal["preference", "project", "team", "episode", "feedback"]
 
-EmailAddress = Annotated[str, StringConstraints(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)]
+# One plain address: no commas, quotes or angle brackets, so one entry can never become several recipients.
+EmailAddress = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$",
+                                                max_length=254)]
 Text = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 MAX_RECIPIENTS = 20
 MAX_EMAIL_BODY = 20_000
@@ -30,6 +32,7 @@ class FilesSearchArgs(ToolArgs):
     query: Text
     folder: str | None = None
     max_results: int = Field(20, ge=1, le=100)
+    include_text: bool = False  # also return the text of up to 5 matching files
 
 
 class FilesPathArgs(ToolArgs):
@@ -56,7 +59,7 @@ class GmailSearchArgs(ToolArgs):
 
 
 class GmailReadArgs(ToolArgs):
-    message_id: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    message_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,200}$")]
 
 
 class GmailComposeArgs(ToolArgs):
@@ -110,10 +113,12 @@ class ToolSpec:
     risk: RiskTier
     description: str
     args_model: type[ToolArgs]
+    returns: str = ""  # shape of the output, shown to the planner so its templates point at real fields
 
     def to_public(self) -> dict[str, Any]:
         return {"name": self.name, "agent": self.agent, "connector": self.connector, "risk": self.risk.value,
-                "description": self.description, "args_schema": self.args_model.model_json_schema()}
+                "description": self.description, "returns": self.returns,
+                "args_schema": self.args_model.model_json_schema()}
 
 
 class Catalog:
@@ -133,22 +138,44 @@ class Catalog:
 _R, _W, _H = RiskTier.READ, RiskTier.WRITE, RiskTier.HIGH_IMPACT
 
 _SPECS: tuple[ToolSpec, ...] = (
-    ToolSpec("files.search", "file_data", "files", _R, "Find files by name or content (Windows Search) within the allowed scope.", FilesSearchArgs),
-    ToolSpec("files.read", "file_data", "files", _R, "Read the text of one file within the allowed scope.", FilesPathArgs),
-    ToolSpec("files.move", "file_data", "files", _W, "Move or rename a file within the allowed scope.", FilesMoveArgs),
-    ToolSpec("files.delete", "file_data", "files", _H, "Move a file to the Recycle Bin (never a permanent delete).", FilesPathArgs),
-    ToolSpec("web.search", "research", "web", _R, "Search the web and return titles, URLs and snippets.", WebSearchArgs),
-    ToolSpec("web.fetch", "research", "web", _R, "Fetch the readable text of one web page.", WebFetchArgs),
-    ToolSpec("gmail.search", "communication", "google", _R, "Search the user's Gmail with a Gmail query.", GmailSearchArgs),
-    ToolSpec("gmail.read", "communication", "google", _R, "Read one Gmail message by ID.", GmailReadArgs),
-    ToolSpec("gmail.draft", "communication", "google", _W, "Create a Gmail draft (nothing is sent).", GmailComposeArgs),
-    ToolSpec("gmail.send", "communication", "google", _H, "Send an email from the user's Gmail.", GmailComposeArgs),
-    ToolSpec("calendar.freebusy", "scheduler", "google", _R, "Find free time slots for attendees in a time window.", CalendarFreeBusyArgs),
-    ToolSpec("calendar.create_event", "scheduler", "google", _H, "Create a Google Calendar event and invite attendees.", CalendarCreateEventArgs),
-    ToolSpec("discord.read_channel", "communication", "discord", _R, "Read recent messages from a Discord channel.", DiscordReadArgs),
-    ToolSpec("discord.post_message", "communication", "discord", _H, "Post a message to a Discord channel.", DiscordPostArgs),
-    ToolSpec("memory.search", "memory", "memory", _R, "Search the user's saved preferences, projects, team facts and history.", MemorySearchArgs),
-    ToolSpec("memory.save", "memory", "memory", _W, "Save a preference, project fact, team fact or note for later runs.", MemorySaveArgs),
+    ToolSpec("files.search", "file_data", "files", _R,
+             "Find files by name, folder or content within the allowed scope. Set include_text to true to also get "
+             "the text of up to 5 matching files in the same step (best for 'read my notes about X').",
+             FilesSearchArgs, "a list of {path, name, size, modified, text (only with include_text)}, best match first"),
+    ToolSpec("files.read", "file_data", "files", _R, "Read the text of one file within the allowed scope.",
+             FilesPathArgs, "{path, name, text, truncated, characters}"),
+    ToolSpec("files.move", "file_data", "files", _W, "Move or rename a file within the allowed scope.", FilesMoveArgs,
+             "{from, to}"),
+    ToolSpec("files.delete", "file_data", "files", _H, "Move a file to the Recycle Bin (never a permanent delete).",
+             FilesPathArgs, "{recycled}"),
+    ToolSpec("web.search", "research", "web", _R, "Search the web and return titles, URLs and snippets.",
+             WebSearchArgs, "a list of {title, url, snippet}"),
+    ToolSpec("web.fetch", "research", "web", _R, "Fetch the readable text of one web page.", WebFetchArgs,
+             "{url, text, truncated}"),
+    ToolSpec("gmail.search", "communication", "google", _R, "Search the user's Gmail with a Gmail query.",
+             GmailSearchArgs, "a list of {id, from, to, subject, date, snippet}, newest first"),
+    ToolSpec("gmail.read", "communication", "google", _R, "Read one Gmail message by ID.", GmailReadArgs,
+             "{id, from, to, cc, subject, date, text}"),
+    ToolSpec("gmail.draft", "communication", "google", _W, "Create a Gmail draft (nothing is sent).",
+             GmailComposeArgs, "{draft_id, message_id}"),
+    ToolSpec("gmail.send", "communication", "google", _H, "Send an email from the user's Gmail.", GmailComposeArgs,
+             "{message_id, thread_id}"),
+    ToolSpec("calendar.freebusy", "scheduler", "google", _R,
+             "Find free time slots of the given length when all attendees are free, within a time window.",
+             CalendarFreeBusyArgs, "{slots: list of {start, end}, unknown: attendees whose calendars are not visible}"),
+    ToolSpec("calendar.create_event", "scheduler", "google", _H,
+             "Create a Google Calendar event and invite attendees.", CalendarCreateEventArgs,
+             "{event_id, link, start, end}"),
+    ToolSpec("discord.read_channel", "communication", "discord", _R, "Read recent messages from a Discord channel.",
+             DiscordReadArgs, "a list of {author, content, time}, oldest first"),
+    ToolSpec("discord.post_message", "communication", "discord", _H, "Post a message to a Discord channel.",
+             DiscordPostArgs, "{message_id, channel}"),
+    ToolSpec("memory.search", "memory", "memory", _R,
+             "Search the user's saved preferences, projects, team facts and history.", MemorySearchArgs,
+             "a list of {item_id, type, content, source, updated_at}"),
+    ToolSpec("memory.save", "memory", "memory", _W,
+             "Save a preference, project fact, team fact or note for later runs.", MemorySaveArgs,
+             "{item_id, type, content}"),
 )
 
 

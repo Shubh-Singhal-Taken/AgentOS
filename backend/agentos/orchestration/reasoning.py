@@ -45,6 +45,7 @@ class ReasoningRequest:
     expected_outcome: str
     inputs: tuple[ReasoningInput, ...]
     local_time: str
+    required_fields: tuple[str, ...] = ()  # when set, the answer must be one JSON object with these fields
 
 
 class Reasoner(Protocol):

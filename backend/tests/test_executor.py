@@ -381,6 +381,40 @@ def test_admin_can_approve_a_members_action() -> None:
     assert len(world.calls) == 1
 
 
+FIELD_PLAN = [s("S1", "communication", None),
+              s("S2", "communication", "discord.post_message",
+                {"channel": "atlas-dev", "content": "{{S1.output.agenda}}"}, ["S1"])]
+
+
+def test_a_reasoning_step_must_return_the_fields_later_steps_use() -> None:
+    world = World(FIELD_PLAN)  # the scripted reasoner answers in plain text, not JSON
+
+    world.start()
+
+    assert world.step("S1").status == "failed" and "agenda" in world.step("S1").error["message"]
+    assert world.step("S2").status == "skipped"
+    assert world.calls == [] and world.approvals.list(run_id=world.run_id) == []
+
+
+def test_reasoning_fields_flow_into_the_action_waiting_for_approval() -> None:
+    class JsonReasoner:
+        def __init__(self) -> None:
+            self.requests: list[Any] = []
+
+        def run(self, request: Any) -> str:
+            self.requests.append(request)
+            return '{"agenda": "1. Pricing 2. Launch"}'
+
+    reasoner = JsonReasoner()
+    world = World(FIELD_PLAN)
+    world.engine.reasoner_factory = lambda: reasoner
+
+    world.start()
+
+    assert reasoner.requests[0].required_fields == ("agenda",)
+    assert world.pending_approval().payload["args"]["content"] == "1. Pricing 2. Launch"
+
+
 def test_a_step_queued_before_cancel_never_runs() -> None:
     world = World([s("S1", "file_data", "files.search", {"query": "notes"})])
     world.db.execute("UPDATE runs SET status = 'RUNNING' WHERE run_id = ?", (world.run_id,))

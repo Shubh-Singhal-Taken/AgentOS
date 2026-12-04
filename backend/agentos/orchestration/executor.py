@@ -34,7 +34,7 @@ from agentos.orchestration.reasoning import (MAX_REASONING_CHARS, ReasonerFactor
                                              structured_or_text)
 from agentos.orchestration.report import build_report, final_status
 from agentos.orchestration.states import ALLOWED, TERMINAL, RunStatus
-from agentos.orchestration.templates import TemplateError, resolve
+from agentos.orchestration.templates import TemplateError, required_fields, resolve
 from agentos.profiles import Profile, ProfileStore
 from agentos.tools.base import CONNECTOR_LABELS, ToolContext, ToolError, ToolRegistry
 
@@ -507,18 +507,20 @@ class ExecutionEngine:
             self._fail(run_id, key, StepFailure("internal", INTERNAL_STEP))
 
     def _prepare(self, ctx: StepContext, spec: ToolSpec) -> tuple[BaseModel, Decision]:
+        decision = self.policy.decide(ctx.owner.role, spec.name, spec.risk)
+        if not decision.allowed:
+            raise StepFailure("forbidden", decision.reason)
+        # Only a read may take "the first result" implicitly; a write or an action must name the item it uses.
+        lenient = decision.tier is RiskTier.READ and not (decision.requires_approval or ctx.step.requires_approval)
         outputs = {s.key: s.output for s in ctx.run.steps if s.key in ctx.step.depends_on and s.status == SUCCEEDED}
         try:
-            filled = resolve(ctx.step.args, outputs)
+            filled = resolve(ctx.step.args, outputs, lenient=lenient)
         except TemplateError as exc:
             raise StepFailure("validation", str(exc)) from exc
         try:
             args = spec.args_model.model_validate(filled)
         except ValidationError as exc:
             raise StepFailure("validation", _validation_text(exc)) from exc
-        decision = self.policy.decide(ctx.owner.role, spec.name, spec.risk)
-        if not decision.allowed:
-            raise StepFailure("forbidden", decision.reason)
         return args, decision
 
     def _request_approval(self, ctx: StepContext, spec: ToolSpec, args: BaseModel, decision: Decision) -> None:
@@ -582,8 +584,9 @@ class ExecutionEngine:
     def _reason(self, ctx: StepContext) -> None:
         inputs = tuple(ReasoningInput(s.key, s.title, s.output) for s in ctx.run.steps
                        if s.key in ctx.step.depends_on and s.status == SUCCEEDED)
+        fields = required_fields(ctx.run.steps, ctx.step.key)  # what later steps take from this one
         request = ReasoningRequest(ctx.run.goal_text, ctx.step.agent, ctx.step.title, ctx.step.expected_outcome,
-                                   inputs, _local_time())
+                                   inputs, _local_time(), fields)
         try:
             text = (self.reasoner_factory().run(request) or "").strip()
         except LlmUnavailable as exc:
@@ -591,6 +594,10 @@ class ExecutionEngine:
         if not text:
             raise StepFailure("failed", "The AI model returned an empty answer.")
         output = structured_or_text(text[:MAX_REASONING_CHARS])
+        missing = [f for f in fields if not isinstance(output, dict) or f not in output]
+        if missing:
+            raise StepFailure("failed", f"The AI model did not return {', '.join(missing)}, which the next steps "
+                                        "need. Nothing was sent; run the goal again.")
         summary = (f"Prepared {', '.join(list(output)[:6])}." if isinstance(output, dict) else _first_line(text))
         self._finish_step(ctx.run.run_id, ctx.step, SUCCEEDED, output=output, summary=summary)
 
