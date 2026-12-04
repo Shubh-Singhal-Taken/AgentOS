@@ -1,12 +1,22 @@
-"""Builds the tool registry: which tools have executors, and whether each connector is ready to use."""
+"""Builds the tool registry (which tools have executors and whether each connector is ready) and the controls the
+Integrations screen uses to connect and disconnect apps."""
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 
+import httpx
+
+from agentos.credentials import delete_secret as keyring_delete
+from agentos.credentials import set_secret as keyring_set
 from agentos.db import Database, utc_now
 from agentos.tools.base import ConnectorState, ToolRegistry
+from agentos.tools.discord import KEY_NAME as DISCORD_KEY
+from agentos.tools.discord import DiscordClient, DiscordTools
 from agentos.tools.files import SCOPE_MODES, FileScope, FileTools
+from agentos.tools.google import CalendarTools, GmailTools, GoogleApi
+from agentos.tools.google_auth import GoogleAuth
 from agentos.tools.memory import MemoryTools
 from agentos.tools.web import KEY_NAME as TAVILY_KEY, TavilyClient, WebTools
 
@@ -14,6 +24,19 @@ FILE_SCOPE_KEY = "files.scope"
 DEFAULT_SCOPE = FileScope(mode="user_folders")
 
 SecretReader = Callable[[str], str | None]
+SecretWriter = Callable[[str, str], None]
+SecretDeleter = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class Connections:
+    """What the Integrations API needs to connect and disconnect apps. Secrets go straight to Windows Credential
+    Manager and are never returned."""
+    google: GoogleAuth
+    discord: DiscordClient
+    read_secret: SecretReader
+    write_secret: SecretWriter
+    delete_secret: SecretDeleter
 
 
 def load_file_scope(db: Database) -> FileScope:
@@ -33,15 +56,11 @@ def save_file_scope(db: Database, scope: FileScope) -> None:
     )
 
 
-def build_registry(db: Database, read_secret: SecretReader, file_tools: FileTools | None = None,
-                   web_client: TavilyClient | None = None) -> ToolRegistry:
-    registry = ToolRegistry()
-
+def _register_local(registry: ToolRegistry, db: Database, read_secret: SecretReader, file_tools: FileTools | None,
+                    web_client: TavilyClient | None) -> None:
     files = file_tools or FileTools(lambda: load_file_scope(db))
-    registry.register("files.search", files.search)
-    registry.register("files.read", files.read)
-    registry.register("files.move", files.move)
-    registry.register("files.delete", files.delete)
+    for name in ("search", "read", "move", "delete"):
+        registry.register(f"files.{name}", getattr(files, name))
     registry.register_connector("files", lambda: ConnectorState(
         "files", True, f"Scope: {load_file_scope(db).mode.replace('_', ' ')}"))
 
@@ -57,4 +76,41 @@ def build_registry(db: Database, read_secret: SecretReader, file_tools: FileTool
     registry.register("memory.save", memory.save)
     registry.register_connector("memory", lambda: ConnectorState(
         "memory", True, "Keyword search (semantic search arrives in a later build)"))
-    return registry
+
+
+def _register_google(registry: ToolRegistry, google: GoogleAuth, transport: httpx.BaseTransport | None) -> None:
+    api = GoogleApi(google.access_token, on_unauthorized=google.forget_access_token, transport=transport)
+    gmail, calendar = GmailTools(api), CalendarTools(api)
+    for name in ("search", "read", "draft", "send"):
+        registry.register(f"gmail.{name}", getattr(gmail, name))
+    registry.register("calendar.freebusy", calendar.freebusy)
+    registry.register("calendar.create_event", calendar.create_event)
+    registry.register_connector("google", google.state)
+
+
+def _register_discord(registry: ToolRegistry, discord: DiscordClient) -> None:
+    tools = DiscordTools(discord)
+    registry.register("discord.read_channel", tools.read_channel)
+    registry.register("discord.post_message", tools.post_message)
+    registry.register_connector("discord", lambda: ConnectorState(
+        "discord", discord.ready(),
+        "Bot token set" if discord.ready() else "Add the bot token (Developer Portal → Bot) to connect"))
+
+
+def build_connectors(db: Database, read_secret: SecretReader, write_secret: SecretWriter = keyring_set,
+                     delete_secret: SecretDeleter = keyring_delete, *, file_tools: FileTools | None = None,
+                     web_client: TavilyClient | None = None, google_auth: GoogleAuth | None = None,
+                     discord_client: DiscordClient | None = None,
+                     google_transport: httpx.BaseTransport | None = None) -> tuple[ToolRegistry, Connections]:
+    registry = ToolRegistry()
+    _register_local(registry, db, read_secret, file_tools, web_client)
+    google = google_auth or GoogleAuth(db, read_secret, write_secret, delete_secret)
+    _register_google(registry, google, google_transport)
+    discord = discord_client or DiscordClient(lambda: read_secret(DISCORD_KEY))
+    _register_discord(registry, discord)
+    return registry, Connections(google, discord, read_secret, write_secret, delete_secret)
+
+
+def build_registry(db: Database, read_secret: SecretReader, file_tools: FileTools | None = None,
+                   web_client: TavilyClient | None = None) -> ToolRegistry:
+    return build_connectors(db, read_secret, file_tools=file_tools, web_client=web_client)[0]

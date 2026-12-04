@@ -17,6 +17,7 @@ from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, Plan
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
 from agentos.profiles import ProfileStore
 from agentos.tools.base import CONNECTOR_LABELS, ToolRegistry
+from agentos.tools.setup import Connections
 
 LlmStatus = Callable[[], dict[str, Any]]
 
@@ -47,12 +48,13 @@ class AppServices:
     registry: ToolRegistry
     approvals: ApprovalService
     engine: ExecutionEngine
+    connections: Connections | None = None  # connect/disconnect controls; None when connectors are faked in tests
 
     @classmethod
     def create(cls, db: Database, generator_factory: GeneratorFactory, llm_status: LlmStatus,
                policy: Policy | None = None, catalog: Catalog | None = None, *, registry: ToolRegistry | None = None,
                reasoner_factory: ReasonerFactory | None = None, approvals: ApprovalService | None = None,
-               synchronous: bool = False) -> AppServices:
+               connections: Connections | None = None, synchronous: bool = False) -> AppServices:
         audit = AuditLog(db)
         catalog = catalog or default_catalog()
         policy = policy or Policy.default()
@@ -63,19 +65,22 @@ class AppServices:
         approvals = approvals or ApprovalService(db, audit, expiry_minutes=policy.approval_expiry_minutes)
         engine = ExecutionEngine(db, audit, catalog, policy, registry, approvals, profiles, planning,
                                  reasoner_factory or _no_reasoner, synchronous=synchronous)
-        return cls(db, audit, profiles, catalog, policy, planning, llm_status, registry, approvals, engine)
+        return cls(db, audit, profiles, catalog, policy, planning, llm_status, registry, approvals, engine,
+                   connections)
 
     @classmethod
     def default(cls) -> AppServices:
         from agentos.llm.providers import LlmSettings, planner_factory, reasoner_factory
-        from agentos.tools.setup import build_registry
+        from agentos.tools.setup import build_connectors
 
         load_dev_env()
         db = Database.open_default()
+        registry, connections = build_connectors(db, get_secret)
         return cls.create(
             db,
             planner_factory(LlmSettings.from_env, get_secret),
             lambda: LlmSettings.from_env().status(get_secret),
-            registry=build_registry(db, get_secret),
+            registry=registry,
             reasoner_factory=reasoner_factory(LlmSettings.from_env, get_secret),
+            connections=connections,
         )
