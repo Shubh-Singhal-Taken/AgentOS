@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import type { PlanStep, Profile, Run, RunStatus, StepStatus } from '../../../shared/api'
 import { FinalReportPanel } from '../components/FinalReport'
+import { RunFeedback } from '../components/RunFeedback'
 import { RunStatusPill, StepStatusPill, stepLabel, stepTone } from '../components/status'
 import { AgentChip, Callout, Icon, RiskBadge } from '../components/ui'
 import { api, describeError, errorMessage, isActive } from '../lib/api'
@@ -153,6 +154,7 @@ function RunDetail({ profile, runId }: { profile: Profile; runId: string }) {
   return (
     <RunView
       run={run.data}
+      profileId={profile.profile_id}
       isAuditor={profile.role === 'auditor'}
       busy={busy}
       actionError={actionError ?? run.error}
@@ -167,6 +169,7 @@ function RunDetail({ profile, runId }: { profile: Profile; runId: string }) {
 
 interface RunViewProps {
   run: Run
+  profileId: string
   isAuditor: boolean
   busy: 'start' | 'cancel' | null
   actionError: string | null
@@ -178,7 +181,7 @@ interface RunViewProps {
 }
 
 function RunView(props: RunViewProps) {
-  const { run, isAuditor, busy, actionError, confirmingCancel } = props
+  const { run, profileId, isAuditor, busy, actionError, confirmingCancel } = props
   const waiting = run.steps.filter((s) => s.status === 'awaiting_approval')
   const canAct = !isAuditor
   return (
@@ -263,6 +266,9 @@ function RunView(props: RunViewProps) {
 
       {run.steps.length > 0 && <Progress steps={run.steps} />}
       {run.final_report && <FinalReportPanel report={run.final_report} />}
+      {run.final_report && run.profile_id === profileId && (
+        <RunFeedback key={run.run_id} profileId={profileId} runId={run.run_id} />
+      )}
 
       <section className="stack" aria-labelledby="timeline-title">
         <h2 id="timeline-title" className="label">

@@ -2,13 +2,12 @@
 import type { RouteId } from '../components/Shell'
 import { NAV } from '../components/Shell'
 
-export type PlannedRoute = Exclude<RouteId, 'command' | 'workspace' | 'orchestration' | 'approvals' | 'integrations'>
+export type PlannedRoute = Exclude<
+  RouteId,
+  'command' | 'workspace' | 'orchestration' | 'approvals' | 'integrations' | 'settings' | 'audit' | 'memory' | 'dashboard'
+>
 
 const PLANNED: Record<PlannedRoute, { day: number; what: string }> = {
-  dashboard: { day: 4, what: 'Active runs, pending approvals, recent activity, recommendations and integration health.' },
-  memory: { day: 4, what: 'Your saved preferences, project and team facts, and run history: search, edit and delete.' },
-  audit: { day: 4, what: 'The tamper-evident log of every decision and action, with Verify chain.' },
-  settings: { day: 4, what: 'Profiles and roles, risk policy, file access scope and the AI model.' }
 }
 
 export function ComingSoon({ route }: { route: PlannedRoute }) {

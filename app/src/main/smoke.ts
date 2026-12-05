@@ -58,7 +58,11 @@ const SCREENS: ReadonlyArray<readonly [route: string, expected: string]> = [
   ['workspace', 'No runs yet'],
   ['orchestration', 'No runs yet'],
   ['approvals', 'No actions are waiting'],
-  ['integrations', 'files.search'],
+  ['integrations', 'slack.post_message'],
+  ['settings', 'Risk policy'],
+  ['memory', 'Remember something'],
+  ['audit', 'Verify chain'],
+  ['dashboard', 'approvals waiting for you'],
   ['command', 'Describe the outcome you want']
 ]
 

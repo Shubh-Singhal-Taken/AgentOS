@@ -54,9 +54,9 @@ class World:
         self.calls: list[tuple[str, dict]] = []
         self.registry = ToolRegistry()
         for name in ("files.search", "files.read", "web.search", "discord.read_channel", "discord.post_message",
-                     "gmail.send", "files.delete"):
+                     "slack.post_message", "gmail.send", "files.delete"):
             self.registry.register(name, (handlers or {}).get(name, self._recorder(name)))
-        for connector in ("files", "web", "google", "discord", "github", "memory"):
+        for connector in ("files", "web", "google", "slack", "discord", "github", "memory"):
             self.registry.register_connector(connector, lambda c=connector: ConnectorState(c, c not in unready, ""))
         generator = ScriptedGenerator(PlanDraft(summary="Test plan", steps=steps))
         planning = PlanningService(self.db, self.audit, default_catalog(), Policy.default(), lambda: generator)
@@ -129,6 +129,18 @@ def test_high_impact_step_waits_and_nothing_is_sent() -> None:
     assert world.step("S2").status == "awaiting_approval"
     assert world.calls == []
     assert world.pending_approval().payload["args"] == {"channel": "atlas-dev", "content": AGENDA}
+
+
+def test_a_slack_post_waits_for_approval_and_nothing_is_sent() -> None:
+    world = World([s("S1", "communication", None),
+                   s("S2", "communication", "slack.post_message", {"channel": "atlas-dev", "text": "{{S1.output}}"},
+                     ["S1"])])
+
+    world.start()
+
+    assert world.step("S2").status == "awaiting_approval"
+    assert world.calls == []
+    assert world.pending_approval().payload["args"] == {"channel": "atlas-dev", "text": AGENDA}
 
 
 def test_approval_executes_exactly_the_approved_payload() -> None:
@@ -272,6 +284,33 @@ def test_high_impact_actions_are_never_retried_automatically() -> None:
 
     assert len(attempts) == 1
     assert world.step("S2").status == "failed"
+
+
+def _approve_post_failing_with(error: ToolError) -> World:
+    def failing_post(args: Any, context: Any) -> ToolResult:
+        raise error
+
+    world = World(POST_PLAN, handlers={"discord.post_message": failing_post})
+    world.start()
+    approval = world.pending_approval()
+    world.engine.decide(world.owner, approval.approval_id, "approve", approval.payload_hash, confirmed=True)
+    return world
+
+
+def test_an_action_whose_answer_was_lost_is_reported_as_possibly_done() -> None:
+    world = _approve_post_failing_with(ToolError("transient", "Discord did not answer in time.", transient=True))
+
+    error = world.step("S2").error
+    assert error is not None and error["class"] == "verification_failed"
+    assert "may have taken effect" in error["message"] and "Discord" in error["message"]
+
+
+def test_an_action_that_certainly_did_not_run_is_a_plain_failure() -> None:
+    world = _approve_post_failing_with(ToolError("transient", "Discord is busy (HTTP 429).", transient=True,
+                                                 maybe_sent=False))
+
+    error = world.step("S2").error
+    assert error is not None and error["class"] == "transient" and "may have" not in error["message"]
 
 
 def test_unverified_result_is_a_failure() -> None:

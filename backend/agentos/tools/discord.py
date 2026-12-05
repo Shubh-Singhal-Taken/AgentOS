@@ -44,6 +44,9 @@ class DiscordClient:
         try:
             with httpx.Client(transport=self._transport, timeout=self._timeout) as client:
                 response = client.request(method, f"{DISCORD_API}{path}", headers=headers, json=json, params=params)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:  # never reached Discord
+            raise ToolError("transient", f"Could not reach Discord ({type(exc).__name__}).", transient=True,
+                            maybe_sent=False) from exc
         except httpx.TimeoutException as exc:
             raise ToolError("transient", "Discord did not answer in time.", transient=True) from exc
         except httpx.HTTPError as exc:
@@ -67,7 +70,10 @@ def _raise_for_status(response: httpx.Response) -> None:
         raise ToolError("forbidden", "The bot is not allowed to do this here. Check its permissions in that channel.")
     if status == 404:
         raise ToolError("not_found", "Discord could not find that channel or message.")
-    if status == 429 or status >= 500:
+    if status == 429:  # refused before it ran: nothing was posted
+        raise ToolError("transient", f"Discord is busy (HTTP {status}). Try again shortly.", transient=True,
+                        maybe_sent=False)
+    if status >= 500:
         raise ToolError("transient", f"Discord is busy (HTTP {status}). Try again shortly.", transient=True)
     try:
         detail = str(response.json().get("message", ""))[:200]

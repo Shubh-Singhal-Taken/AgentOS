@@ -1,58 +1,17 @@
 /**
- * Admin controls on the Integrations screen: Google (OAuth client file, browser sign-in, disconnect) and Discord (bot
- * token, disconnect). Secrets typed here go to the backend, which checks them and stores them in Windows Credential
+ * Admin controls on the Integrations screen: Google (OAuth client file, browser sign-in, disconnect), Slack and Discord
+ * (bot token, disconnect). Secrets typed here go to the backend, which checks them and stores them in Windows Credential
  * Manager; they are never shown again.
  */
 import { useState, type FormEvent } from 'react'
 import type { ApiResult, Connector } from '../../../shared/api'
-import { api, describeError, errorMessage } from '../lib/api'
-import { Callout } from './ui'
-
-interface Notice {
-  tone: 'ok' | 'info' | 'danger'
-  text: string
-}
+import { api } from '../lib/api'
+import { NoticeView, useAction } from './useAction'
 
 interface ControlsProps {
   connector: Connector
   profileId: string
   onChanged: () => void
-}
-
-function useAction(onChanged: () => void) {
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<Notice | null>(null)
-
-  async function run<T>(request: () => Promise<ApiResult<T>>, success: (data: T) => Notice | null): Promise<boolean> {
-    setBusy(true)
-    setNotice(null)
-    try {
-      const result = await request()
-      if (result.ok && result.data !== undefined) {
-        setNotice(success(result.data))
-        return true
-      }
-      setNotice({ tone: 'danger', text: errorMessage(result, 'That did not work.') })
-      return false
-    } catch (error: unknown) {
-      setNotice({ tone: 'danger', text: describeError(error) })
-      return false
-    } finally {
-      setBusy(false)
-      onChanged()
-    }
-  }
-
-  return { busy, notice, run }
-}
-
-function NoticeView({ notice }: { notice: Notice | null }) {
-  if (!notice) return null
-  return (
-    <Callout tone={notice.tone} role={notice.tone === 'danger' ? 'alert' : 'status'}>
-      {notice.text}
-    </Callout>
-  )
 }
 
 function DisconnectButton({ label, busy, onConfirm }: { label: string; busy: boolean; onConfirm: () => void }) {
@@ -163,27 +122,82 @@ export function GoogleControls({ connector, profileId, onChanged }: ControlsProp
   )
 }
 
-export function DiscordControls({ connector, profileId, onChanged }: ControlsProps) {
+/** How one bot-token app (Slack, Discord) is connected and disconnected. */
+interface TokenConfig<T> {
+  id: string
+  app: string
+  label: string
+  placeholder: string
+  help: string
+  disconnectLabel: string
+  disconnected: string
+  connect: (profileId: string, token: string) => Promise<ApiResult<T>>
+  connected: (data: T) => string
+  disconnect: (profileId: string) => Promise<ApiResult<{ note: string | null }>>
+}
+
+const MIN_TOKEN_LENGTH = 20
+
+const SLACK: TokenConfig<{ bot: string; team: string; private_channels: boolean }> = {
+  id: 'slack',
+  app: 'Slack',
+  label: 'Bot User OAuth Token',
+  placeholder: 'xoxb-…',
+  help:
+    'api.slack.com/apps → Create New App → From a manifest → paste docs/testing/slack-app-manifest.json → Install to ' +
+    'Workspace. Copy the Bot User OAuth Token from OAuth & Permissions, then type /invite @AgentOS in each channel ' +
+    'AgentOS should read or post in.',
+  disconnectLabel: 'Revoke the token and remove it from this PC? To connect again, reinstall the app in Slack.',
+  disconnected: 'Slack disconnected and the token revoked.',
+  connect: (profileId, token) => api.connectSlack(profileId, token),
+  connected: (data) =>
+    `Connected to ${data.team} as @${data.bot}.` +
+    (data.private_channels ? '' : ' Private channels are off: the app has no groups:read and groups:history scopes.'),
+  disconnect: (profileId) => api.disconnectSlack(profileId)
+}
+
+const DISCORD: TokenConfig<{ bot: string }> = {
+  id: 'discord',
+  app: 'Discord',
+  label: 'Bot token',
+  placeholder: 'Paste the token from the Developer Portal',
+  help:
+    'Developer Portal → your application → Bot → Reset Token. Turn on Message Content Intent, then invite the bot to ' +
+    'your test server with View Channel, Read Message History and Send Messages.',
+  disconnectLabel: 'Remove the bot token from this PC?',
+  disconnected: 'Discord disconnected.',
+  connect: (profileId, token) => api.connectDiscord(profileId, token),
+  connected: (data) => `Connected as ${data.bot}.`,
+  disconnect: (profileId) => api.disconnectDiscord(profileId)
+}
+
+function TokenControls<T>({ connector, profileId, onChanged, config }: ControlsProps & { config: TokenConfig<T> }) {
   const [token, setToken] = useState('')
   const { busy, notice, run } = useAction(onChanged)
+  const scopes = connector.scopes && (
+    <p className="small muted" style={{ margin: 0 }}>
+      AgentOS asks {config.app} for: {connector.scopes.join(', ')}.
+    </p>
+  )
 
   function connect(event: FormEvent): void {
     event.preventDefault()
     const value = token.trim()
     setToken('')
-    void run(() => api.connectDiscord(profileId, value), (data) => ({ tone: 'ok', text: `Connected as ${data.bot}.` }))
+    void run(() => config.connect(profileId, value), (data) => ({ tone: 'ok', text: config.connected(data) }))
   }
 
   if (connector.ready) {
     return (
       <div className="stack connector-controls">
+        {scopes}
         <DisconnectButton
-          label="Remove the bot token from this PC?"
+          label={config.disconnectLabel}
           busy={busy}
           onConfirm={() =>
-            void run(() => api.disconnectDiscord(profileId), (data) => ({
+            void run(() => config.disconnect(profileId), (data) => ({
               tone: data.note ? 'info' : 'ok',
-              text: data.note ?? 'Discord disconnected.'
+              text: data.note ?? config.disconnected
             }))
           }
         />
@@ -193,30 +207,36 @@ export function DiscordControls({ connector, profileId, onChanged }: ControlsPro
   }
   return (
     <form className="stack connector-controls" style={{ gap: 6 }} onSubmit={connect}>
-      <label className="small" htmlFor="discord-token">
-        Bot token
+      {scopes}
+      <label className="small" htmlFor={`${config.id}-token`}>
+        {config.label}
       </label>
       <div className="row">
         <input
-          id="discord-token"
+          id={`${config.id}-token`}
           className="input mono"
           style={{ flex: 1, minWidth: 240 }}
           type="password"
           autoComplete="off"
           spellCheck={false}
-          placeholder="Paste the token from the Developer Portal"
+          placeholder={config.placeholder}
           value={token}
           onChange={(event) => setToken(event.target.value)}
         />
-        <button className="btn btn-primary" type="submit" disabled={busy || token.trim().length < 20}>
+        <button className="btn btn-primary" type="submit" disabled={busy || token.trim().length < MIN_TOKEN_LENGTH}>
           {busy ? 'Checking…' : 'Connect'}
         </button>
       </div>
-      <span className="small muted">
-        Developer Portal → your application → Bot → Reset Token. Turn on Message Content Intent, then invite the bot to
-        your test server with View Channel, Read Message History and Send Messages.
-      </span>
+      <span className="small muted">{config.help}</span>
       <NoticeView notice={notice} />
     </form>
   )
+}
+
+export function SlackControls(props: ControlsProps) {
+  return <TokenControls {...props} config={SLACK} />
+}
+
+export function DiscordControls(props: ControlsProps) {
+  return <TokenControls {...props} config={DISCORD} />
 }

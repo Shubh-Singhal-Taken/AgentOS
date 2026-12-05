@@ -20,6 +20,9 @@ from agentos.tools.base import ToolError
 from agentos.tools.discord import KEY_NAME as DISCORD_KEY
 from agentos.tools.google_auth import SCOPE_LABELS
 from agentos.tools.setup import Connections
+from agentos.tools.slack import KEY_NAME as SLACK_KEY
+from agentos.tools.slack import SCOPE_LABELS as SLACK_SCOPE_LABELS
+from agentos.tools.slack import forget_workspace, remember_workspace, token_problem
 
 PROFILE_HEADER = "x-agentos-profile"
 # Set only by the Electron main process, after the person confirms the action in a native dialog. Its value must be
@@ -127,7 +130,7 @@ def list_tools(services: Services) -> JSONResponse:
     tools = []
     for spec in services.catalog:
         entry = spec.to_public()
-        entry["risk"] = services.policy.effective_tier(spec.name, spec.risk).value
+        entry["risk"] = services.current_policy.effective_tier(spec.name, spec.risk).value
         tools.append(entry)
     return ok(tools)
 
@@ -285,6 +288,8 @@ def connectors_data(services: AppServices, acting: Profile) -> list[dict[str, An
                       "client_path": google.client_path() if admin else None}
             if not admin and state.ready:
                 entry["detail"] = "Connected"
+        if services.connections is not None and state.name == "slack":
+            entry |= {"can_connect": True, "scopes": list(SLACK_SCOPE_LABELS.values())}
         if services.connections is not None and state.name == "discord":
             entry |= {"can_connect": True}
         data.append(entry)
@@ -310,6 +315,10 @@ class GoogleClientBody(BaseModel):
 
 class DiscordTokenBody(BaseModel):
     token: str = Field(min_length=20, max_length=200, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+class SlackTokenBody(BaseModel):
+    token: str = Field(min_length=20, max_length=300, pattern=r"^[A-Za-z0-9.-]+$")
 
 
 @router.get("/connectors")
@@ -344,6 +353,58 @@ def disconnect_google(services: Services, acting: Acting) -> JSONResponse:
     note = _connections(services, acting).google.disconnect()
     _audit_connector(services, acting, "connector.disconnected", "google", revoke_confirmed=note is None)
     return ok({"note": note, "connectors": connectors_data(services, acting)})
+
+
+@router.post("/connectors/slack/token")
+def connect_slack(body: SlackTokenBody, services: Services, acting: Acting) -> JSONResponse:
+    connections = _connections(services, acting)
+    problem = token_problem(body.token)
+    if problem:
+        raise ApiError(422, "validation", problem)
+    try:
+        identity = connections.slack.whoami(token=body.token)
+    except ToolError as exc:
+        if exc.transient:
+            raise ApiError(503, "transient", f"Could not check the token with Slack: {exc.message}") from exc
+        raise ApiError(422, "validation", f"Slack did not accept that token: {exc.message}") from exc
+    missing = identity.missing_scopes()
+    if missing:
+        raise ApiError(422, "validation", f"The Slack app is missing these permissions: {', '.join(missing)}. Add them "
+                                          "under OAuth & Permissions → Bot Token Scopes, reinstall the app and paste "
+                                          "the new token.")
+    try:
+        connections.write_secret(SLACK_KEY, body.token)
+    except Exception as exc:  # Credential Manager refused the write: say so without echoing the token
+        raise ApiError(500, "storage", "Windows Credential Manager could not save the token. Try again.") from exc
+    remember_workspace(services.db, identity)
+    _audit_connector(services, acting, "connector.connected", "slack", team=identity.team, bot=identity.bot,
+                     scopes=list(identity.scopes or ()))
+    return ok({"bot": identity.bot, "team": identity.team, "private_channels": identity.private_channels,
+               "connectors": connectors_data(services, acting)})
+
+
+@router.post("/connectors/slack/disconnect")
+def disconnect_slack(services: Services, acting: Acting) -> JSONResponse:
+    connections = _connections(services, acting)
+    revoked = connections.slack.revoke()  # PRD FR-INT-12: revoked where the API allows, then deleted
+    try:
+        connections.delete_secret(SLACK_KEY)
+        deleted = True
+    except Exception:  # Credential Manager refused: still record what happened, then say so
+        deleted = False
+    forget_workspace(services.db)
+    _audit_connector(services, acting, "connector.disconnected", "slack", revoke_confirmed=revoked is True,
+                     token_deleted=deleted)
+    if not deleted:
+        raise ApiError(500, "storage", "Windows Credential Manager could not remove the Slack token"
+                                       f"{' (Slack has already revoked it)' if revoked else ''}. Try Disconnect again.")
+    notes = []
+    if revoked is False:
+        notes.append("Slack did not confirm that the token was revoked; revoke it in the app's OAuth & Permissions "
+                     "page to be sure.")
+    if connections.read_secret(SLACK_KEY):
+        notes.append(f"{SLACK_KEY} is still set in backend/.env; remove it there to disconnect fully.")
+    return ok({"note": " ".join(notes) or None, "connectors": connectors_data(services, acting)})
 
 
 @router.post("/connectors/discord/token")

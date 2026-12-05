@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from agentos.credentials import delete_secret as keyring_delete
+from agentos.credentials import secret_source as keyring_source
 from agentos.credentials import set_secret as keyring_set
 from agentos.db import Database, utc_now
 from agentos.tools.base import ConnectorState, ToolRegistry
@@ -18,6 +19,8 @@ from agentos.tools.files import SCOPE_MODES, FileScope, FileTools
 from agentos.tools.google import CalendarTools, GmailTools, GoogleApi
 from agentos.tools.google_auth import GoogleAuth
 from agentos.tools.memory import MemoryTools
+from agentos.tools.slack import KEY_NAME as SLACK_KEY
+from agentos.tools.slack import SlackClient, SlackTools, remembered_workspace
 from agentos.tools.web import KEY_NAME as TAVILY_KEY, TavilyClient, WebTools
 
 FILE_SCOPE_KEY = "files.scope"
@@ -26,17 +29,20 @@ DEFAULT_SCOPE = FileScope(mode="user_folders")
 SecretReader = Callable[[str], str | None]
 SecretWriter = Callable[[str, str], None]
 SecretDeleter = Callable[[str], None]
+SecretSource = Callable[[str], str | None]
 
 
 @dataclass(frozen=True)
 class Connections:
-    """What the Integrations API needs to connect and disconnect apps. Secrets go straight to Windows Credential
-    Manager and are never returned."""
+    """What the Integrations and Settings APIs need to connect apps and manage keys. Secrets go straight to Windows
+    Credential Manager and are never returned; secret_source only says where one comes from ("stored" or "env")."""
     google: GoogleAuth
+    slack: SlackClient
     discord: DiscordClient
     read_secret: SecretReader
     write_secret: SecretWriter
     delete_secret: SecretDeleter
+    secret_source: SecretSource = keyring_source
 
 
 def load_file_scope(db: Database) -> FileScope:
@@ -88,6 +94,25 @@ def _register_google(registry: ToolRegistry, google: GoogleAuth, transport: http
     registry.register_connector("google", google.state)
 
 
+def _slack_state(slack: SlackClient, db: Database) -> ConnectorState:
+    status, reason = slack.token_state()
+    if status == "missing":
+        return ConnectorState("slack", False, "Add the bot token (api.slack.com/apps → OAuth & Permissions) to connect")
+    if status == "rejected":
+        return ConnectorState("slack", False, f"Slack rejected the saved token ({reason}). Paste a new one to reconnect.")
+    workspace = remembered_workspace(db)
+    detail = f"Connected to {workspace['team']} as @{workspace['bot']}" if workspace else "Bot token set"
+    return ConnectorState("slack", True, detail)
+
+
+def _register_slack(registry: ToolRegistry, slack: SlackClient, db: Database) -> None:
+    tools = SlackTools(slack)
+    registry.register("slack.list_channels", tools.list_channels)
+    registry.register("slack.read_channel_history", tools.read_channel_history)
+    registry.register("slack.post_message", tools.post_message)
+    registry.register_connector("slack", lambda: _slack_state(slack, db))
+
+
 def _register_discord(registry: ToolRegistry, discord: DiscordClient) -> None:
     tools = DiscordTools(discord)
     registry.register("discord.read_channel", tools.read_channel)
@@ -100,15 +125,19 @@ def _register_discord(registry: ToolRegistry, discord: DiscordClient) -> None:
 def build_connectors(db: Database, read_secret: SecretReader, write_secret: SecretWriter = keyring_set,
                      delete_secret: SecretDeleter = keyring_delete, *, file_tools: FileTools | None = None,
                      web_client: TavilyClient | None = None, google_auth: GoogleAuth | None = None,
-                     discord_client: DiscordClient | None = None,
-                     google_transport: httpx.BaseTransport | None = None) -> tuple[ToolRegistry, Connections]:
+                     discord_client: DiscordClient | None = None, slack_client: SlackClient | None = None,
+                     google_transport: httpx.BaseTransport | None = None,
+                     secret_source: SecretSource = keyring_source) -> tuple[ToolRegistry, Connections]:
     registry = ToolRegistry()
     _register_local(registry, db, read_secret, file_tools, web_client)
     google = google_auth or GoogleAuth(db, read_secret, write_secret, delete_secret)
     _register_google(registry, google, google_transport)
+    slack = slack_client or SlackClient(lambda: read_secret(SLACK_KEY))
+    _register_slack(registry, slack, db)
     discord = discord_client or DiscordClient(lambda: read_secret(DISCORD_KEY))
     _register_discord(registry, discord)
-    return registry, Connections(google, discord, read_secret, write_secret, delete_secret)
+    return registry, Connections(google=google, slack=slack, discord=discord, read_secret=read_secret,
+                                 write_secret=write_secret, delete_secret=delete_secret, secret_source=secret_source)
 
 
 def build_registry(db: Database, read_secret: SecretReader, file_tools: FileTools | None = None,

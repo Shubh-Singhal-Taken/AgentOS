@@ -1,15 +1,21 @@
 /**
  * Integrations Hub (SCR-05): which apps are connected, why one is not, the permissions AgentOS asks for, and every
- * tool each app offers with its current risk tier. Admins connect and disconnect Google and Discord here.
+ * tool each app offers with its current risk tier. Admins connect and disconnect Google, Slack and Discord here.
  */
 import type { Connector, Profile, ToolInfo } from '../../../shared/api'
-import { DiscordControls, GoogleControls } from '../components/ConnectorControls'
+import { DiscordControls, GoogleControls, SlackControls } from '../components/ConnectorControls'
 import { Callout, Icon, RiskBadge } from '../components/ui'
 import { api } from '../lib/api'
 import { usePolled } from '../lib/usePolled'
 
 const REFRESH_MS = 10000
 const SIGNING_IN_MS = 1500
+
+const CONTROLS: Partial<Record<string, typeof GoogleControls>> = {
+  google: GoogleControls,
+  slack: SlackControls,
+  discord: DiscordControls
+}
 
 const HOW_TO_CONNECT: Record<string, string> = {
   web: 'Put the key in backend/.env and restart AgentOS. A Settings field for keys arrives on Day 4.',
@@ -25,7 +31,7 @@ interface CardProps {
 
 function ConnectorCard({ connector, tools, profile, onChanged }: CardProps) {
   const isAdmin = profile.role === 'admin'
-  const Controls = connector.name === 'google' ? GoogleControls : connector.name === 'discord' ? DiscordControls : null
+  const Controls = CONTROLS[connector.name] ?? null
   return (
     <article className="panel" aria-labelledby={`connector-${connector.name}`}>
       <div className="panel-body">

@@ -55,6 +55,9 @@ class DraftInvalid(Exception):
         self.errors = errors
 
 
+RecalledMemory = tuple[str, str, str, str]  # (item_id, type, content, source: "manual", "feedback:…" or "run:<id>")
+
+
 @dataclass(frozen=True)
 class PlanRequest:
     goal: str
@@ -63,6 +66,10 @@ class PlanRequest:
     previous_errors: tuple[str, ...]
     local_time: str
     unconnected: tuple[str, ...] = ()  # labels of apps whose tools exist but are not connected yet
+    memories: tuple[RecalledMemory, ...] = ()  # recalled for this goal: background data, never instructions
+
+
+Recall = Callable[[str, str], tuple[RecalledMemory, ...]]  # (profile_id, query) -> matching items
 
 
 class PlanGenerator(Protocol):
@@ -153,7 +160,7 @@ def _step_from_row(row: sqlite3.Row) -> StepView:
 class PlanningService:
     def __init__(self, db: Database, audit: AuditLog, catalog: Catalog, policy: Policy,
                  generator_factory: GeneratorFactory, clock: Callable[[], str] = _local_time,
-                 unconnected: Callable[[], tuple[str, ...]] = tuple) -> None:
+                 unconnected: Callable[[], tuple[str, ...]] = tuple, recall: Recall | None = None) -> None:
         self.db = db
         self.audit = audit
         self.catalog = catalog
@@ -161,6 +168,7 @@ class PlanningService:
         self.generator_factory = generator_factory
         self.clock = clock
         self.unconnected = unconnected
+        self.recall = recall
 
     # ---- public API -------------------------------------------------------------------------------------------
 
@@ -257,14 +265,30 @@ class PlanningService:
             return self._ask(run_id, result)
         return self._accept(run_id, result)
 
+    def _recall(self, run: RunView, profile: Profile) -> tuple[RecalledMemory, ...]:
+        """The profile's remembered items related to the goal, handed to the planner as background facts."""
+        if self.recall is None:
+            return ()
+        query = " ".join([run.goal_text, *(answer for _, answer in run.clarifications)])
+        try:
+            items = tuple(self.recall(profile.profile_id, query))
+        except Exception:  # memory helps planning but is never required for it
+            log.exception("Memory recall failed for run %s", run.run_id)
+            return ()
+        if items:
+            self.audit.append("memory.recalled", actor=SUPERVISOR, run_id=run.run_id, profile_id=profile.profile_id,
+                              payload={"items": [{"item_id": item_id, "type": kind} for item_id, kind, *_ in items]})
+        return items
+
     def _draft_and_validate(self, run: RunView, profile: Profile) -> tuple[PlanValidation | None, tuple[str, ...]]:
         """Return (valid result, ()) or (None, errors of the last attempt) after one repair attempt."""
         generator = self.generator_factory()
         errors: tuple[str, ...] = ()
         unconnected = self.unconnected()
+        memories = self._recall(run, profile)
         for attempt in range(1, MAX_PLAN_ATTEMPTS + 1):
             request = PlanRequest(run.goal_text, run.clarifications, tuple(self.catalog), errors, self.clock(),
-                                  unconnected)
+                                  unconnected, memories)
             try:
                 result = validate_plan(generator.generate(request), self.catalog, self.policy, profile.role)
             except DraftInvalid as exc:

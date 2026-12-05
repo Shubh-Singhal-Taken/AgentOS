@@ -4,15 +4,25 @@ import type {
   ApiResult,
   Approval,
   ApprovalStatus,
+  AuditEvent,
+  ChainCheck,
   Connector,
   DecisionRequest,
+  FileScopeMode,
   HealthData,
   HttpMethod,
   LlmStatus,
+  MemoryItem,
+  MemoryType,
   Profile,
+  Recommendation,
+  RiskTier,
   Role,
   Run,
+  RunRating,
   RunStatus,
+  SettingsChange,
+  SettingsData,
   ToolInfo
 } from '../../../shared/api'
 
@@ -44,11 +54,70 @@ export const api = {
   connectGoogle: (profileId: string) => call<Connector[]>('POST', '/api/connectors/google/connect', undefined, profileId),
   disconnectGoogle: (profileId: string) =>
     call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/google/disconnect', undefined, profileId),
+  connectSlack: (profileId: string, token: string) =>
+    call<{ bot: string; team: string; private_channels: boolean; connectors: Connector[] }>(
+      'POST',
+      '/api/connectors/slack/token',
+      { token },
+      profileId
+    ),
+  disconnectSlack: (profileId: string) =>
+    call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/slack/disconnect', undefined, profileId),
   connectDiscord: (profileId: string, token: string) =>
     call<{ bot: string; connectors: Connector[] }>('POST', '/api/connectors/discord/token', { token }, profileId),
   disconnectDiscord: (profileId: string) =>
     call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/discord/disconnect', undefined, profileId),
   tools: () => call<ToolInfo[]>('GET', '/api/tools'),
+  audit: (profileId: string, runId?: string, limit = 200) =>
+    call<AuditEvent[]>(
+      'GET',
+      runId ? `/api/audit?run_id=${runId}&limit=${limit}` : `/api/audit?limit=${limit}`,
+      undefined,
+      profileId
+    ),
+  verifyAudit: (profileId: string) => call<ChainCheck>('POST', '/api/audit/verify', undefined, profileId),
+  runRating: (profileId: string, runId: string) =>
+    call<RunRating | null>('GET', `/api/runs/${runId}/feedback`, undefined, profileId),
+  rateRun: (profileId: string, runId: string, rating: RunRating['rating'], note: string) =>
+    call<RunRating>('POST', `/api/runs/${runId}/feedback`, { rating, note }, profileId),
+  recommendations: (profileId: string) => call<Recommendation[]>('GET', '/api/recommendations', undefined, profileId),
+  memory: (profileId: string, type: MemoryType | null, query: string) => {
+    const params = new URLSearchParams()
+    if (type) params.set('type', type)
+    if (query.trim()) params.set('q', query.trim())
+    const search = params.toString()
+    return call<{ items: MemoryItem[]; types: MemoryType[] }>(
+      'GET',
+      search ? `/api/memory?${search}` : '/api/memory',
+      undefined,
+      profileId
+    )
+  },
+  addMemory: (profileId: string, type: MemoryType, content: string) =>
+    call<MemoryItem>('POST', '/api/memory', { type, content }, profileId),
+  editMemory: (profileId: string, itemId: string, type: MemoryType, content: string) =>
+    call<MemoryItem>('POST', `/api/memory/${itemId}`, { type, content }, profileId),
+  deleteMemory: (profileId: string, itemId: string) =>
+    call<{ deleted: string }>('DELETE', `/api/memory/${itemId}`, undefined, profileId),
+  settings: (profileId: string) => call<SettingsData>('GET', '/api/settings', undefined, profileId),
+  saveLlm: (profileId: string, body: { provider: string; model: string; base_url: string }) =>
+    call<SettingsChange>('POST', '/api/settings/llm', body, profileId),
+  resetLlm: (profileId: string) => call<SettingsChange>('POST', '/api/settings/llm/reset', undefined, profileId),
+  saveKey: (profileId: string, name: string, value: string) =>
+    call<SettingsChange>('POST', `/api/settings/keys/${name}`, { value }, profileId),
+  removeKey: (profileId: string, name: string) =>
+    call<SettingsChange>('DELETE', `/api/settings/keys/${name}`, undefined, profileId),
+  saveFileScope: (profileId: string, mode: FileScopeMode, folders: string[]) =>
+    call<SettingsChange>('POST', '/api/settings/file-scope', { mode, folders }, profileId),
+  savePolicy: (profileId: string, overrides: Record<string, RiskTier>, approvalExpiryMinutes: number) =>
+    call<SettingsChange>(
+      'POST',
+      '/api/settings/policy',
+      { overrides, approval_expiry_minutes: approvalExpiryMinutes },
+      profileId
+    ),
+  setRole: (profileId: string, targetId: string, role: Role) =>
+    call<Profile[]>('POST', `/api/profiles/${targetId}/role`, { role }, profileId),
   decide: (request: DecisionRequest): Promise<ApiResult<Approval>> => window.agentos.decide(request),
   notify: (title: string, body: string): Promise<void> => window.agentos.notify({ title, body })
 }

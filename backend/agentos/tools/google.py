@@ -46,6 +46,9 @@ class GoogleApi:
             try:
                 with httpx.Client(transport=self._transport, timeout=self._timeout) as client:
                     response = client.request(method, url, params=params, json=json, headers=headers)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:  # never reached Google: nothing happened
+                raise ToolError("transient", f"Could not reach Google ({type(exc).__name__}).", transient=True,
+                                maybe_sent=False) from exc
             except httpx.TimeoutException as exc:
                 raise ToolError("transient", "Google did not answer in time.", transient=True) from exc
             except httpx.HTTPError as exc:
@@ -76,8 +79,9 @@ def _raise_for_status(response: httpx.Response) -> None:
     reason, message = _google_error(response)
     if status == 401:
         raise ToolError("not_connected", "Google sign-in expired or was revoked. Reconnect Google in Integrations.")
-    if status == 403 and reason in RATE_REASONS:
-        raise ToolError("transient", "Google's rate limit was reached. Try again shortly.", transient=True)
+    if status == 403 and reason in RATE_REASONS:  # refused before it ran
+        raise ToolError("transient", "Google's rate limit was reached. Try again shortly.", transient=True,
+                        maybe_sent=False)
     if status == 403 and reason in SCOPE_REASONS:
         raise ToolError("not_connected", "AgentOS is missing a Google permission for this. Reconnect Google in "
                                          "Integrations and allow every permission it asks for.")
@@ -85,7 +89,10 @@ def _raise_for_status(response: httpx.Response) -> None:
         raise ToolError("forbidden", f"Google refused this ({message or 'permission denied'}).")
     if status == 404:
         raise ToolError("not_found", "Google could not find that email, draft or event.")
-    if status == 429 or status >= 500:
+    if status == 429:  # refused before it ran
+        raise ToolError("transient", f"Google is busy (HTTP {status}). Try again shortly.", transient=True,
+                        maybe_sent=False)
+    if status >= 500:
         raise ToolError("transient", f"Google is busy (HTTP {status}). Try again shortly.", transient=True)
     raise ToolError("failed", f"Google refused the request (HTTP {status}){': ' + message if message else ''}.")
 

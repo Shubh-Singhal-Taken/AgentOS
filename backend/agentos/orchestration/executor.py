@@ -551,6 +551,11 @@ class ExecutionEngine:
                 if retry and err.transient and attempt <= len(self.retry_delays):
                     self._wait_to_retry(ctx, err, self.retry_delays[attempt - 1])
                     continue
+                if not retry and err.transient and err.maybe_sent is not False:
+                    # an action whose answer was lost may still have happened: say so, so nobody runs it twice
+                    app = CONNECTOR_LABELS.get(spec.connector, spec.connector)
+                    raise StepFailure("verification_failed", f"{err.message} The action may have taken effect anyway; "
+                                                             f"check {app} before running it again.") from err
                 raise StepFailure(err.error_class, err.message) from err
             self._end_call(call_id, "succeeded" if result.verified else "unverified", summary=result.summary)
             if not result.verified:

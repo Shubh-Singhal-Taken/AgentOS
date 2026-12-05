@@ -14,6 +14,7 @@ CONNECTOR_LABELS: dict[str, str] = {
     "files": "Local files",
     "web": "Web research",
     "google": "Google (Gmail and Calendar)",
+    "slack": "Slack",
     "discord": "Discord",
     "github": "GitHub",
     "memory": "Memory",
@@ -21,13 +22,19 @@ CONNECTOR_LABELS: dict[str, str] = {
 
 
 class ToolError(Exception):
-    """A tool could not do its job. error_class: validation, not_connected, not_found, forbidden, failed, transient."""
+    """A tool could not do its job. error_class: validation, not_connected, not_found, forbidden, failed, transient.
 
-    def __init__(self, error_class: str, message: str, *, transient: bool = False) -> None:
+    maybe_sent says whether a write may still have taken effect: True (the request may have arrived, only its answer
+    is missing), False (it certainly did not run) or None (unknown). The engine never reports a write that may have
+    happened as a plain failure, because that would invite running it twice."""
+
+    def __init__(self, error_class: str, message: str, *, transient: bool = False,
+                 maybe_sent: bool | None = None) -> None:
         super().__init__(message)
         self.error_class = error_class
         self.message = message
         self.transient = transient
+        self.maybe_sent = maybe_sent
 
 
 @dataclass(frozen=True)

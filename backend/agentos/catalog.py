@@ -22,6 +22,7 @@ Text = Annotated[str, StringConstraints(min_length=1, max_length=300)]
 MAX_RECIPIENTS = 20
 MAX_EMAIL_BODY = 20_000
 DISCORD_MESSAGE_LIMIT = 2_000
+SLACK_MESSAGE_LIMIT = 4_000  # Slack truncates longer text; 4,000 characters is its recommended maximum
 
 
 class ToolArgs(BaseModel):
@@ -82,6 +83,24 @@ class CalendarCreateEventArgs(ToolArgs):
     end: AwareDatetime
     attendees: list[EmailAddress] = Field(default_factory=list, max_length=MAX_RECIPIENTS)
     description: str = Field("", max_length=8_000)
+
+
+SlackChannel = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+
+class SlackListChannelsArgs(ToolArgs):
+    limit: int = Field(100, ge=1, le=500)
+
+
+class SlackReadArgs(ToolArgs):
+    channel: SlackChannel
+    limit: int = Field(50, ge=1, le=100)
+    days: int | None = Field(None, ge=1, le=90)
+
+
+class SlackPostArgs(ToolArgs):
+    channel: SlackChannel
+    text: Annotated[str, StringConstraints(min_length=1, max_length=SLACK_MESSAGE_LIMIT)]
 
 
 class DiscordReadArgs(ToolArgs):
@@ -166,6 +185,16 @@ _SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("calendar.create_event", "scheduler", "google", _H,
              "Create a Google Calendar event and invite attendees.", CalendarCreateEventArgs,
              "{event_id, link, start, end}"),
+    ToolSpec("slack.list_channels", "communication", "slack", _R,
+             "List the Slack channels the bot can see and whether it is a member (it can only read and post in "
+             "channels it is a member of).", SlackListChannelsArgs,
+             "a list of {id, name, is_private, is_member, members}, member channels first"),
+    ToolSpec("slack.read_channel_history", "communication", "slack", _R,
+             "Read recent messages from a Slack channel (name or ID). Set days to read only the last N days.",
+             SlackReadArgs, "a list of {author, text, time, permalink, replies}, oldest first"),
+    ToolSpec("slack.post_message", "communication", "slack", _H,
+             "Post a message to a Slack channel. @mentions are sent as plain text and notify no one.", SlackPostArgs,
+             "{ts, channel, permalink}"),
     ToolSpec("discord.read_channel", "communication", "discord", _R, "Read recent messages from a Discord channel.",
              DiscordReadArgs, "a list of {author, content, time}, oldest first"),
     ToolSpec("discord.post_message", "communication", "discord", _H, "Post a message to a Discord channel.",

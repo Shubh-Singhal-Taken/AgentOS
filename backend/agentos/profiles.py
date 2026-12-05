@@ -55,3 +55,16 @@ class ProfileStore:
     def count(self) -> int:
         row = self.db.query_one("SELECT COUNT(*) AS n FROM profiles")
         return int(row["n"]) if row else 0
+
+    def set_role(self, profile_id: str, role: Role) -> Profile:
+        """Change a profile's role. The last Admin cannot be demoted: someone must always be able to manage AgentOS."""
+        with self.db.transaction():
+            current = self.get(profile_id)
+            if current is None:
+                raise LookupError("No profile with that ID.")
+            if current.role is Role.ADMIN and role is not Role.ADMIN:
+                admins = self.db.query_one("SELECT COUNT(*) AS n FROM profiles WHERE role = 'admin'")
+                if admins is not None and int(admins["n"]) <= 1:
+                    raise ValueError("This is the only Admin. Make another profile an Admin first.")
+            self.db.execute("UPDATE profiles SET role = ? WHERE profile_id = ?", (role.value, profile_id))
+        return Profile(current.profile_id, current.display_name, role, current.created_at)

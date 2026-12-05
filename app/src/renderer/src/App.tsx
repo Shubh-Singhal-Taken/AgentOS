@@ -4,10 +4,14 @@ import type { LlmStatus, Profile } from '../../shared/api'
 import { Shell, useHashRoute } from './components/Shell'
 import { Callout } from './components/ui'
 import { ApprovalCenter } from './screens/ApprovalCenter'
+import { AuditLogs } from './screens/AuditLogs'
 import { CommandCenter } from './screens/CommandCenter'
+import { Dashboard } from './screens/Dashboard'
 import { ComingSoon } from './screens/ComingSoon'
 import { Integrations } from './screens/Integrations'
+import { Memory } from './screens/Memory'
 import { Orchestration } from './screens/Orchestration'
+import { Settings } from './screens/Settings'
 import { Setup } from './screens/Setup'
 import { Workspace } from './screens/Workspace'
 import { api, describeError, errorMessage, loadActiveProfileId, saveActiveProfileId } from './lib/api'
@@ -103,6 +107,7 @@ export default function App() {
       profile={profile}
       profiles={boot.profiles}
       onSwitchProfile={handleSwitch}
+      onReload={() => void load()}
     />
   )
 }
@@ -132,9 +137,11 @@ interface ReadyAppProps {
   profile: Profile
   profiles: Profile[]
   onSwitchProfile: (profileId: string) => void
+  /** Reloads profiles and the AI model status (after a change in Settings). */
+  onReload: () => void
 }
 
-function ReadyApp({ version, llm, profile, profiles, onSwitchProfile }: ReadyAppProps) {
+function ReadyApp({ version, llm, profile, profiles, onSwitchProfile, onReload }: ReadyAppProps) {
   const { route, param } = useHashRoute()
   const approvals = useApprovalWatch(profile)
 
@@ -150,6 +157,14 @@ function ReadyApp({ version, llm, profile, profiles, onSwitchProfile }: ReadyApp
         return <ApprovalCenter profile={profile} onChanged={approvals.refresh} />
       case 'integrations':
         return <Integrations profile={profile} />
+      case 'settings':
+        return <Settings profile={profile} profiles={profiles} onAppChanged={onReload} />
+      case 'audit':
+        return <AuditLogs profile={profile} profiles={profiles} runId={param} />
+      case 'memory':
+        return <Memory profile={profile} />
+      case 'dashboard':
+        return <Dashboard profile={profile} />
       default:
         return <ComingSoon route={route} />
     }
