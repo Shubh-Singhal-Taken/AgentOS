@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main, build/mvp]
+  pull_request:
+    branches: [main, build/mvp]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend Tests & Self-Check
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies (locked)
+        run: uv sync --locked
+
+      - name: Run pytest suite
+        run: uv run pytest -q
+
+      - name: Run backend module self-check
+        run: uv run python -m agentos --self-check
+
+  frontend:
+    name: Frontend Typecheck & Build
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Build Electron bundles
+        run: npm run build
+
+      - name: Check production npm dependencies for high/critical advisories
+        run: npm audit --omit=dev --audit-level=high
+
+  smoke:
+    name: Electron Smoke Check
+    runs-on: windows-latest
+    needs: [backend, frontend]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies (locked)
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Run headless Electron smoke check
+        working-directory: app
+        env:
+          AGENTOS_SMOKE_PROFILE: CI Smoke Admin
+        run: npm run smoke
+
+  hygiene:
+    name: Repository Hygiene & Version Sync
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate JSON files, secret hygiene, and version consistency
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          foreach ($path in @('app/package.json', 'app/tsconfig.json', 'docs/testing/slack-app-manifest.json')) {
+            $null = Get-Content -Raw $path | ConvertFrom-Json
+          }
+
+          $pkgVer = (Get-Content -Raw app/package.json | ConvertFrom-Json).version
+          $pyVerLine = Select-String -Path backend/pyproject.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $pyVer = $pyVerLine.Matches[0].Groups[1].Value
+          $appVerLine = Select-String -Path backend/agentos/app.py -Pattern '^VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $appVer = $appVerLine.Matches[0].Groups[1].Value
+
+          if ($pkgVer -ne $pyVer -or $pkgVer -ne $appVer) {
+            throw "Version mismatch: app/package.json=$pkgVer, backend/pyproject.toml=$pyVer, backend/agentos/app.py=$appVer"
+          }
+          Write-Host "Version consistency verified: $pkgVer"
+
+          $trackedSensitive = git ls-files | Where-Object {
+            $_ -match '(^|/)\.env($|\.)' -or $_ -match 'client_secret.*\.json$' -or $_ -match '\.(sqlite|sqlite3|db|pem|p12)$'
+          }
+          if ($trackedSensitive) {
+            throw "Sensitive file(s) tracked in git: $($trackedSensitive -join ', ')"
+          }
+          Write-Host "No sensitive files tracked in git."

@@ -1,13 +1,17 @@
 /** Boot sequence: backend health -> profiles -> first-run setup or the app shell with the remembered profile. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LlmStatus, Profile } from '../../shared/api'
-import { Shell, useHashRoute } from './components/Shell'
+import { Shell, navigate, useHashRoute } from './components/Shell'
 import { Callout } from './components/ui'
-import { ApprovalCenter } from './screens/ApprovalCenter'
+import { ApprovalCenter, type ApprovalFocus } from './screens/ApprovalCenter'
+import { AuditLogs } from './screens/AuditLogs'
 import { CommandCenter } from './screens/CommandCenter'
+import { Dashboard } from './screens/Dashboard'
 import { ComingSoon } from './screens/ComingSoon'
 import { Integrations } from './screens/Integrations'
+import { Memory } from './screens/Memory'
 import { Orchestration } from './screens/Orchestration'
+import { Settings } from './screens/Settings'
 import { Setup } from './screens/Setup'
 import { Workspace } from './screens/Workspace'
 import { api, describeError, errorMessage, loadActiveProfileId, saveActiveProfileId } from './lib/api'
@@ -103,6 +107,7 @@ export default function App() {
       profile={profile}
       profiles={boot.profiles}
       onSwitchProfile={handleSwitch}
+      onReload={() => void load()}
     />
   )
 }
@@ -120,7 +125,12 @@ function useApprovalWatch(profile: Profile): { count: number; refresh: () => voi
     for (const approval of pending.data ?? []) {
       if (seen.current.has(approval.approval_id)) continue
       seen.current.add(approval.approval_id)
-      void api.notify('Approval needed · AgentOS', `${approval.payload.title}. From: ${approval.goal_text}`)
+      // The approval ID makes the notification a direct link: clicking it opens this request in the Approval Center.
+      void api.notify(
+        'Approval needed · AgentOS',
+        `${approval.payload.title}. From: ${approval.goal_text}`,
+        approval.approval_id
+      )
     }
   }, [pending.data])
   return { count: pending.data?.length ?? 0, refresh: pending.reload }
@@ -132,11 +142,27 @@ interface ReadyAppProps {
   profile: Profile
   profiles: Profile[]
   onSwitchProfile: (profileId: string) => void
+  /** Reloads profiles and the AI model status (after a change in Settings). */
+  onReload: () => void
 }
 
-function ReadyApp({ version, llm, profile, profiles, onSwitchProfile }: ReadyAppProps) {
+/** The app once a profile is active: the shell around the screen the route names. Exported for component tests. */
+export function ReadyApp({ version, llm, profile, profiles, onSwitchProfile, onReload }: ReadyAppProps) {
   const { route, param } = useHashRoute()
   const approvals = useApprovalWatch(profile)
+  const [approvalClicks, setApprovalClicks] = useState(0)
+
+  // Clicking an approval notification in Windows opens that request through the same route as any other link to it.
+  useEffect(
+    () =>
+      api.onOpenApproval((approvalId) => {
+        navigate('approvals', approvalId)
+        setApprovalClicks((current) => current + 1)
+      }),
+    []
+  )
+  // A click on the same notification again must bring the request back into view, so the token changes every time.
+  const approvalFocus: ApprovalFocus | null = route === 'approvals' && param ? { id: param, token: approvalClicks } : null
 
   function screen() {
     switch (route) {
@@ -147,9 +173,17 @@ function ReadyApp({ version, llm, profile, profiles, onSwitchProfile }: ReadyApp
       case 'orchestration':
         return <Orchestration profile={profile} runId={param} />
       case 'approvals':
-        return <ApprovalCenter profile={profile} onChanged={approvals.refresh} />
+        return <ApprovalCenter profile={profile} onChanged={approvals.refresh} focus={approvalFocus} />
       case 'integrations':
         return <Integrations profile={profile} />
+      case 'settings':
+        return <Settings profile={profile} profiles={profiles} onAppChanged={onReload} />
+      case 'audit':
+        return <AuditLogs profile={profile} profiles={profiles} runId={param} />
+      case 'memory':
+        return <Memory profile={profile} />
+      case 'dashboard':
+        return <Dashboard profile={profile} />
       default:
         return <ComingSoon route={route} />
     }

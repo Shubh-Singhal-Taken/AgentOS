@@ -26,9 +26,26 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['GET', new RegExp(`^/api/audit(\\?(run_id=${HEX_ID})?&?(limit=\\d{1,3})?)?$`)],
   ['POST', /^\/api\/audit\/verify$/],
   ['POST', new RegExp(`^/api/runs/${HEX_ID}/(start|cancel)$`)],
+  ['POST', new RegExp(`^/api/runs/${HEX_ID}/steps/S[0-9]{1,2}/retry$`)],
   ['GET', new RegExp(`^/api/approvals(\\?${APPROVAL_QUERY}(&${APPROVAL_QUERY})*)?$`)],
   ['GET', new RegExp(`^/api/approvals/${HEX_ID}$`)],
-  ['GET', /^\/api\/connectors$/]
+  ['GET', /^\/api\/connectors$/],
+  ['POST', /^\/api\/connectors\/google\/(client|connect|disconnect)$/],
+  ['POST', /^\/api\/connectors\/slack\/(token|disconnect)$/],
+  ['POST', /^\/api\/connectors\/github\/(connect|disconnect)$/],
+  ['GET', new RegExp(`^/api/runs/${HEX_ID}/feedback$`)],
+  ['POST', new RegExp(`^/api/runs/${HEX_ID}/feedback$`)],
+  ['GET', /^\/api\/recommendations$/],
+  ['GET', /^\/api\/memory(\?[\w%.+&=*-]{1,700})?$/],
+  ['POST', /^\/api\/memory$/],
+  ['POST', new RegExp(`^/api/memory/${HEX_ID}$`)],
+  ['DELETE', new RegExp(`^/api/memory/${HEX_ID}$`)],
+  ['GET', /^\/api\/settings$/],
+  ['POST', /^\/api\/settings\/(llm|llm\/reset|file-scope|policy)$/],
+  ['POST', /^\/api\/settings\/keys\/[A-Z][A-Z0-9_]{2,40}$/],
+  ['DELETE', /^\/api\/settings\/keys\/[A-Z][A-Z0-9_]{2,40}$/],
+  ['POST', new RegExp(`^/api/profiles/${HEX_ID}/role$`)],
+  ['POST', /^\/api\/connectors\/discord\/(token|disconnect)$/]
   // Approval decisions are deliberately absent: they go through agentos:decide (native confirmation, see decide.ts).
 ]
 

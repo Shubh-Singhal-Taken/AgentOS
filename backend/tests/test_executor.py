@@ -1,4 +1,5 @@
 """Execution engine and approval gate. Fake tool handlers record calls; nothing real is sent or changed."""
+import json
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -13,12 +14,30 @@ from agentos.governance import Policy, RiskTier, Role
 from agentos.orchestration.approvals import ApprovalError, ApprovalService
 from agentos.orchestration.executor import ExecutionEngine
 from agentos.orchestration.plan import PlanDraft, PlanStepDraft
-from agentos.orchestration.planner import PlanningError, PlanningService
+from agentos.orchestration.planner import LlmUnavailable, PlanningError, PlanningService
 from agentos.orchestration.states import RunStatus
 from agentos.profiles import Profile, ProfileStore
 from agentos.tools.base import ConnectorState, ToolError, ToolRegistry, ToolResult
 
 AGENDA = "Agenda: pricing, launch date"
+
+
+def worker_response(content: str = AGENDA, fields: dict | None = None) -> str:
+    return json.dumps({"summary": "Prepared the requested result.", "content": content, "fields": fields or {}})
+
+
+def fake_tool_output(name: str) -> Any:
+    """Valid representative payloads for the production schemas used by these fake connectors."""
+    return {
+        "files.search": [], "web.search": [], "discord.read_channel": [],
+        "files.read": {"path": "D:\notes.txt", "name": "notes.txt", "text": "notes",
+                        "truncated": False, "characters": 5},
+        "files.delete": {"recycled": "D:\notes.txt"},
+        "discord.post_message": {"message_id": "m1", "channel": "#atlas-dev"},
+        "slack.post_message": {"ts": "1764760000.000300", "channel": "#atlas-dev",
+                                "permalink": "https://example.slack.com/archives/C1/p1764760000000300"},
+        "gmail.send": {"message_id": "m1", "thread_id": "t1"},
+    }[name]
 
 
 class Clock:
@@ -31,7 +50,7 @@ class Clock:
 
 class ScriptedReasoner:
     def run(self, request: Any) -> str:
-        return AGENDA
+        return worker_response()
 
 
 class ScriptedGenerator:
@@ -46,7 +65,8 @@ class World:
     """Everything an engine test needs, with fake tools that record their calls."""
 
     def __init__(self, steps: list[PlanStepDraft], *, policy: Policy | None = None,
-                 unready: frozenset[str] = frozenset(), handlers: dict[str, Callable] | None = None) -> None:
+                 unready: frozenset[str] = frozenset(), handlers: dict[str, Callable] | None = None,
+                 replanner: Any | None = None) -> None:
         self.db = Database.in_memory()
         self.audit = AuditLog(self.db)
         self.profiles = ProfileStore(self.db)
@@ -54,23 +74,24 @@ class World:
         self.calls: list[tuple[str, dict]] = []
         self.registry = ToolRegistry()
         for name in ("files.search", "files.read", "web.search", "discord.read_channel", "discord.post_message",
-                     "gmail.send", "files.delete"):
+                     "slack.post_message", "gmail.send", "files.delete"):
             self.registry.register(name, (handlers or {}).get(name, self._recorder(name)))
-        for connector in ("files", "web", "google", "discord", "github", "memory"):
+        for connector in ("files", "web", "google", "slack", "discord", "github", "memory"):
             self.registry.register_connector(connector, lambda c=connector: ConnectorState(c, c not in unready, ""))
         generator = ScriptedGenerator(PlanDraft(summary="Test plan", steps=steps))
         planning = PlanningService(self.db, self.audit, default_catalog(), Policy.default(), lambda: generator)
         self.approvals = ApprovalService(self.db, self.audit, clock=self.clock)
         self.engine = ExecutionEngine(self.db, self.audit, default_catalog(), policy or Policy.default(), self.registry,
                                       self.approvals, self.profiles, planning, lambda: ScriptedReasoner(),
-                                      synchronous=True, retry_delays=(0.0, 0.0))
+                                      synchronous=True, retry_delays=(0.0, 0.0),
+                                      replanner_factory=(lambda: replanner) if replanner is not None else None)
         self.owner = self.profiles.create("Maya", Role.MEMBER)
         self.run_id = planning.submit_goal(self.owner, "test goal").run_id
 
     def _recorder(self, name: str) -> Callable:
         def handler(args: Any, context: Any) -> ToolResult:
             self.calls.append((name, args.model_dump(mode="json")))
-            return ToolResult({"ok": True, "tool": name}, f"{name} done")
+            return ToolResult(fake_tool_output(name), f"{name} done")
         return handler
 
     def start(self, profile: Profile | None = None):
@@ -129,6 +150,18 @@ def test_high_impact_step_waits_and_nothing_is_sent() -> None:
     assert world.step("S2").status == "awaiting_approval"
     assert world.calls == []
     assert world.pending_approval().payload["args"] == {"channel": "atlas-dev", "content": AGENDA}
+
+
+def test_a_slack_post_waits_for_approval_and_nothing_is_sent() -> None:
+    world = World([s("S1", "communication", None),
+                   s("S2", "communication", "slack.post_message", {"channel": "atlas-dev", "text": "{{S1.output}}"},
+                     ["S1"])])
+
+    world.start()
+
+    assert world.step("S2").status == "awaiting_approval"
+    assert world.calls == []
+    assert world.pending_approval().payload["args"] == {"channel": "atlas-dev", "text": AGENDA}
 
 
 def test_approval_executes_exactly_the_approved_payload() -> None:
@@ -274,9 +307,36 @@ def test_high_impact_actions_are_never_retried_automatically() -> None:
     assert world.step("S2").status == "failed"
 
 
+def _approve_post_failing_with(error: ToolError) -> World:
+    def failing_post(args: Any, context: Any) -> ToolResult:
+        raise error
+
+    world = World(POST_PLAN, handlers={"discord.post_message": failing_post})
+    world.start()
+    approval = world.pending_approval()
+    world.engine.decide(world.owner, approval.approval_id, "approve", approval.payload_hash, confirmed=True)
+    return world
+
+
+def test_an_action_whose_answer_was_lost_is_reported_as_possibly_done() -> None:
+    world = _approve_post_failing_with(ToolError("transient", "Discord did not answer in time.", transient=True))
+
+    error = world.step("S2").error
+    assert error is not None and error["class"] == "verification_failed"
+    assert "may have taken effect" in error["message"] and "Discord" in error["message"]
+
+
+def test_an_action_that_certainly_did_not_run_is_a_plain_failure() -> None:
+    world = _approve_post_failing_with(ToolError("transient", "Discord is busy (HTTP 429).", transient=True,
+                                                 maybe_sent=False))
+
+    error = world.step("S2").error
+    assert error is not None and error["class"] == "transient" and "may have" not in error["message"]
+
+
 def test_unverified_result_is_a_failure() -> None:
     def unverified(args: Any, context: Any) -> ToolResult:
-        return ToolResult({}, "sent?", verified=False, verification="Message not found in the channel.")
+        return ToolResult([], "sent?", verified=False, verification="Message not found in the channel.")
 
     world = World([s("S1", "file_data", "files.search", {"query": "notes"})], handlers={"files.search": unverified})
     world.start()
@@ -379,6 +439,110 @@ def test_admin_can_approve_a_members_action() -> None:
     world.engine.decide(admin, approval.approval_id, "approve", approval.payload_hash, confirmed=True)
 
     assert len(world.calls) == 1
+
+
+FIELD_PLAN = [s("S1", "communication", None),
+              s("S2", "communication", "discord.post_message",
+                {"channel": "atlas-dev", "content": "{{S1.output.agenda}}"}, ["S1"])]
+
+
+def test_a_reasoning_step_must_return_the_fields_later_steps_use() -> None:
+    world = World(FIELD_PLAN)  # the scripted reasoner answers in plain text, not JSON
+
+    world.start()
+
+    assert world.step("S1").status == "failed" and "agenda" in world.step("S1").error["message"]
+    assert world.step("S2").status == "skipped"
+    assert world.calls == [] and world.approvals.list(run_id=world.run_id) == []
+
+
+def test_reasoning_fields_flow_into_the_action_waiting_for_approval() -> None:
+    class JsonReasoner:
+        def __init__(self) -> None:
+            self.requests: list[Any] = []
+
+        def run(self, request: Any) -> str:
+            self.requests.append(request)
+            return worker_response("1. Pricing 2. Launch", {"agenda": "1. Pricing 2. Launch"})
+
+    reasoner = JsonReasoner()
+    world = World(FIELD_PLAN)
+    world.engine.reasoner_factory = lambda: reasoner
+
+    world.start()
+
+    assert reasoner.requests[0].required_fields == ("agenda",)
+    assert world.pending_approval().payload["args"]["content"] == "1. Pricing 2. Launch"
+
+
+def test_worker_selection_adds_the_role_contract_and_audits_dispatch() -> None:
+    class RecordingReasoner:
+        def __init__(self) -> None:
+            self.requests: list[Any] = []
+
+        def run(self, request: Any) -> str:
+            self.requests.append(request)
+            return worker_response("A source-backed answer")
+
+    reasoner = RecordingReasoner()
+    world = World([s("S1", "research", None)])
+    world.engine.reasoner_factory = lambda: reasoner
+
+    world.start()
+
+    request = reasoner.requests[0]
+    assert "Research responsibilities" in request.worker_instructions
+    assert request.output_schema["title"] == "ResearchResult"
+    assert world.step("S1").output == "A source-backed answer"
+    dispatched = [e for e in world.audit.list(run_id=world.run_id) if e.event_type == "step.dispatched"]
+    assert len(dispatched) == 1 and dispatched[0].payload["agent"] == "research"
+
+
+def test_invalid_worker_output_is_a_validation_failure_and_blocks_the_action() -> None:
+    class MalformedReasoner:
+        def run(self, request: Any) -> str:
+            return "This is not the required JSON envelope."
+
+    world = World(POST_PLAN)
+    world.engine.reasoner_factory = lambda: MalformedReasoner()
+
+    world.start()
+
+    step = world.step("S1")
+    assert step.status == "failed" and step.error["class"] == "validation"
+    assert world.step("S2").status == "skipped"
+    assert world.calls == [] and world.approvals.list(run_id=world.run_id) == []
+    assert world.run().status is RunStatus.FAILED
+
+
+def test_worker_provider_failure_is_honest_and_blocks_the_action() -> None:
+    class OfflineReasoner:
+        def run(self, request: Any) -> str:
+            raise LlmUnavailable("The test provider is offline.")
+
+    world = World(POST_PLAN)
+    world.engine.reasoner_factory = lambda: OfflineReasoner()
+
+    world.start()
+
+    step = world.step("S1")
+    assert step.status == "failed" and step.error["class"] == "llm_unavailable"
+    assert "offline" in step.error["message"]
+    assert world.step("S2").status == "skipped"
+    assert world.calls == [] and world.approvals.list(run_id=world.run_id) == []
+
+
+def test_worker_tool_allowlist_is_checked_again_at_execution() -> None:
+    world = World([s("S1", "communication", "discord.post_message", {"channel": "atlas-dev", "content": "hi"})])
+    # Simulate a tampered stored step: plan validation originally approved Communication for this tool.
+    world.db.execute("UPDATE plan_steps SET agent = 'research' WHERE run_id = ? AND step_key = 'S1'", (world.run_id,))
+
+    world.start()
+
+    step = world.step("S1")
+    assert step.status == "failed" and step.error["class"] == "forbidden"
+    assert "not allowed" in step.error["message"]
+    assert world.calls == [] and world.approvals.list(run_id=world.run_id) == []
 
 
 def test_a_step_queued_before_cancel_never_runs() -> None:

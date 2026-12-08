@@ -1,7 +1,7 @@
 """Filling {{Sx.output...}} templates with earlier step outputs."""
 import pytest
 
-from agentos.orchestration.templates import TemplateError, resolve
+from agentos.orchestration.templates import TemplateError, required_fields, resolve
 
 OUTPUTS = {
     "S1": [{"path": r"D:\Atlas\notes.md", "name": "notes.md"}],
@@ -44,6 +44,32 @@ def test_missing_output_is_an_error() -> None:
 def test_missing_field_is_an_error() -> None:
     with pytest.raises(TemplateError):
         resolve("{{S3.output.location}}", OUTPUTS)
+
+
+def test_a_field_of_a_list_means_the_first_result() -> None:
+    assert resolve("{{S1.output.path}}", OUTPUTS) == r"D:\Atlas\notes.md"
+
+
+def test_actions_must_name_the_list_item_they_use() -> None:
+    with pytest.raises(TemplateError, match=r"S1\.output\.0\.path"):
+        resolve("{{S1.output.path}}", OUTPUTS, lenient=False)
+    assert resolve("{{S1.output.0.path}}", OUTPUTS, lenient=False) == r"D:\Atlas\notes.md"
+
+
+def test_fields_used_by_later_steps_are_found() -> None:
+    class Step:
+        def __init__(self, depends_on: list[str], args: dict) -> None:
+            self.depends_on, self.args = depends_on, args
+
+    steps = [Step(["S5"], {"start": "{{S5.output.slot_start}}", "body": "Hi {{S5.output.agenda}}"}),
+             Step(["S2"], {"x": "{{S2.output.ignored}}"}), Step(["S5"], {"content": "{{S5.output}}"})]
+
+    assert required_fields(steps, "S5") == ("agenda", "slot_start")
+
+
+def test_a_field_of_an_empty_list_says_nothing_was_found() -> None:
+    with pytest.raises(TemplateError, match="found nothing"):
+        resolve("{{S1.output.path}}", {"S1": []})
 
 
 def test_index_past_the_end_is_an_error() -> None:

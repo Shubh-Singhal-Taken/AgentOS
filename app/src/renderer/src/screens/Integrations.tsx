@@ -1,22 +1,37 @@
 /**
- * Integrations (SCR-05), status view: which apps are connected, why one is not, and every tool each app offers with
- * its current risk tier. Connecting Google and Discord from this screen arrives with those connectors (Day 3).
+ * Integrations Hub (SCR-05): which apps are connected, why one is not, the permissions AgentOS asks for, and every
+ * tool each app offers with its current risk tier. Admins connect and disconnect Google, Slack and Discord here.
  */
 import type { Connector, Profile, ToolInfo } from '../../../shared/api'
+import { DiscordControls, GitHubControls, GoogleControls, SlackControls } from '../components/ConnectorControls'
 import { Callout, Icon, RiskBadge } from '../components/ui'
 import { api } from '../lib/api'
 import { usePolled } from '../lib/usePolled'
 
 const REFRESH_MS = 10000
+const SIGNING_IN_MS = 1500
 
-const HOW_TO_CONNECT: Record<string, string> = {
-  web: 'Put the key in backend/.env and restart AgentOS. A Settings field for keys arrives on Day 4.',
-  google: 'Google sign-in (Gmail and Calendar) arrives in the Day 3 build.',
-  discord: 'Discord (bot token) arrives in the Day 3 build.',
-  github: 'GitHub (device sign-in) arrives in the Day 4 build.'
+const CONTROLS: Partial<Record<string, typeof GoogleControls>> = {
+  google: GoogleControls,
+  slack: SlackControls,
+  discord: DiscordControls,
+  github: GitHubControls
 }
 
-function ConnectorCard({ connector, tools }: { connector: Connector; tools: ToolInfo[] }) {
+const HOW_TO_CONNECT: Record<string, string> = {
+  web: 'Add TAVILY_API_KEY in Settings → Keys. It works without a restart.'
+}
+
+interface CardProps {
+  connector: Connector
+  tools: ToolInfo[]
+  profile: Profile
+  onChanged: () => void
+}
+
+function ConnectorCard({ connector, tools, profile, onChanged }: CardProps) {
+  const isAdmin = profile.role === 'admin'
+  const Controls = CONTROLS[connector.name] ?? null
   return (
     <article className="panel" aria-labelledby={`connector-${connector.name}`}>
       <div className="panel-body">
@@ -33,6 +48,12 @@ function ConnectorCard({ connector, tools }: { connector: Connector; tools: Tool
         {connector.detail && <span className="small muted">{connector.detail}</span>}
         {!connector.ready && HOW_TO_CONNECT[connector.name] && (
           <span className="small">{HOW_TO_CONNECT[connector.name]}</span>
+        )}
+        {Controls && connector.can_connect && isAdmin && (
+          <Controls connector={connector} profileId={profile.profile_id} onChanged={onChanged} />
+        )}
+        {Controls && connector.can_connect && !isAdmin && !connector.ready && (
+          <span className="small muted">Ask an Admin to connect {connector.label}.</span>
         )}
         {tools.length > 0 && (
           <ul className="tool-list">
@@ -52,12 +73,32 @@ function ConnectorCard({ connector, tools }: { connector: Connector; tools: Tool
   )
 }
 
-export function Integrations({ profile }: { profile: Profile }) {
-  const connectors = usePolled(
+function useConnectors(profile: Profile) {
+  return usePolled(
     () => api.connectors(profile.profile_id),
     `connectors:${profile.profile_id}`,
-    () => REFRESH_MS
+    (data) => (data?.some((c) => c.detail.startsWith('Waiting')) ? SIGNING_IN_MS : REFRESH_MS)
   )
+}
+
+export function ConnectedApps({ profile }: { profile: Profile }) {
+  const connectors = useConnectors(profile)
+  return (
+    <section className="stack" aria-labelledby="connected-apps">
+      <h2 className="connector-title" id="connected-apps">Connected apps</h2>
+      {connectors.error && <Callout tone="danger" role="alert">{connectors.error}</Callout>}
+      {connectors.loading && <p className="small muted">Checking connections…</p>}
+      <div className="connector-grid">
+        {(connectors.data ?? []).filter(c => CONTROLS[c.name]).map(c => (
+          <ConnectorCard key={c.name} connector={c} profile={profile} tools={[]} onChanged={connectors.reload} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+export function Integrations({ profile }: { profile: Profile }) {
+  const connectors = useConnectors(profile)
   const tools = usePolled(() => api.tools(), 'tools', () => null)
   const toolsOf = (name: string): ToolInfo[] => (tools.data ?? []).filter((t) => t.connector === name)
 
@@ -87,7 +128,13 @@ export function Integrations({ profile }: { profile: Profile }) {
       ) : (
         <div className="connector-grid">
           {(connectors.data ?? []).map((connector) => (
-            <ConnectorCard key={connector.name} connector={connector} tools={toolsOf(connector.name)} />
+            <ConnectorCard
+              key={connector.name}
+              connector={connector}
+              tools={toolsOf(connector.name)}
+              profile={profile}
+              onChanged={connectors.reload}
+            />
           ))}
         </div>
       )}

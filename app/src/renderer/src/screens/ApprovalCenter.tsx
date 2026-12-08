@@ -15,6 +15,10 @@ const HISTORY_POLL_MS = 10000
 const CLOCK_TICK_MS = 5000
 const LONG_TEXT = 80
 
+/** A request to bring one approval into view: the approval notification was clicked. The token changes on every click,
+ * so a second click on the same notification brings it back into view again. */
+export type ApprovalFocus = { id: string; token: number }
+
 interface Notice {
   tone: 'ok' | 'info' | 'danger'
   text: string
@@ -132,10 +136,11 @@ interface CardProps {
   approval: Approval
   profile: Profile
   now: number
+  highlighted: boolean
   onDecided: (notice: Notice) => void
 }
 
-function ApprovalCard({ approval, profile, now, onDecided }: CardProps) {
+function ApprovalCard({ approval, profile, now, highlighted, onDecided }: CardProps) {
   const [mode, setMode] = useState<'view' | 'reject' | 'edit'>('view')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState<Decision | null>(null)
@@ -179,7 +184,12 @@ function ApprovalCard({ approval, profile, now, onDecided }: CardProps) {
   }
 
   return (
-    <article className="panel approval-card" aria-labelledby={`approval-${approval.approval_id}`}>
+    <article
+      className={`panel approval-card${highlighted ? ' is-highlighted' : ''}`}
+      aria-labelledby={`approval-${approval.approval_id}`}
+      data-approval-id={approval.approval_id}
+      tabIndex={-1}
+    >
       <div className="panel-body">
         <div className="row">
           <RiskBadge tier={payload.risk_tier} />
@@ -317,9 +327,11 @@ function History({ approvals }: { approvals: Approval[] }) {
 interface ApprovalCenterProps {
   profile: Profile
   onChanged: () => void
+  /** Set by a clicked approval notification: bring that request into view, or explain that it is gone. */
+  focus?: ApprovalFocus | null
 }
 
-export function ApprovalCenter({ profile, onChanged }: ApprovalCenterProps) {
+export function ApprovalCenter({ profile, onChanged, focus }: ApprovalCenterProps) {
   const pending = usePolled(
     () => api.listApprovals(profile.profile_id, 'pending'),
     `pending:${profile.profile_id}`,
@@ -331,9 +343,32 @@ export function ApprovalCenter({ profile, onChanged }: ApprovalCenterProps) {
     () => HISTORY_POLL_MS
   )
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [focusNotice, setFocusNotice] = useState<string | null>(null)
+  const [highlightId, setHighlightId] = useState<string | null>(null)
   const now = useNow(CLOCK_TICK_MS)
   const waiting = pending.data ?? []
   const decided = (all.data ?? []).filter((a) => a.status !== 'pending').slice(0, 25)
+
+  // Deep link: once the lists have loaded, scroll to, highlight and focus the linked request. When it is not on the
+  // screen any more (decided, expired, replaced, or another profile's), say so instead of leaving the click unexplained.
+  useEffect(() => {
+    if (!focus || pending.loading || all.loading) return
+    const card = document.querySelector<HTMLElement>(`[data-approval-id="${focus.id}"]`)
+    if (card) {
+      setFocusNotice(null)
+      setHighlightId(focus.id)
+      card.focus()
+      if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center' })
+      return
+    }
+    setHighlightId(null)
+    const earlier = (all.data ?? []).find((a) => a.approval_id === focus.id)
+    setFocusNotice(
+      earlier
+        ? `Request ${shortId(focus.id)} was already ${earlier.status}; it is in the decided list below.`
+        : `Request ${shortId(focus.id)} is not waiting any more. It may have expired or been replaced; its outcome is in the audit log.`
+    )
+  }, [focus, pending.loading, pending.data, all.loading, all.data])
 
   function handleDecided(next: Notice): void {
     setNotice(next)
@@ -352,6 +387,11 @@ export function ApprovalCenter({ profile, onChanged }: ApprovalCenterProps) {
           </p>
         </div>
       </div>
+      {focusNotice && (
+        <Callout tone="info" role="status">
+          {focusNotice}
+        </Callout>
+      )}
       {notice && (
         <Callout tone={notice.tone} role="status">
           {notice.text}
@@ -390,6 +430,7 @@ export function ApprovalCenter({ profile, onChanged }: ApprovalCenterProps) {
               approval={approval}
               profile={profile}
               now={now}
+              highlighted={approval.approval_id === highlightId}
               onDecided={handleDecided}
             />
           ))}

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from agentos.migrations import MIGRATIONS
+from agentos.embeddings import Embedder, LOCAL_MODEL
+import sqlite_vec
 
 DB_FILENAME = "agentos.sqlite3"
 BUSY_TIMEOUT_MS = 5000
@@ -38,9 +40,15 @@ def default_data_dir() -> Path:
 class Database:
     def __init__(self, path: str) -> None:
         self.path = path
+        self.embedder: Embedder | None = None
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
+        self._conn.enable_load_extension(True)
+        try:
+            sqlite_vec.load(self._conn)
+        finally:
+            self._conn.enable_load_extension(False)
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         if path != IN_MEMORY:
@@ -55,7 +63,9 @@ class Database:
     def open_default(cls) -> Database:
         data_dir = default_data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
-        return cls(str(data_dir / DB_FILENAME))
+        db = cls(str(data_dir / DB_FILENAME))
+        db.embedder = LOCAL_MODEL
+        return db
 
     def execute(self, sql: str, params: Params = ()) -> sqlite3.Cursor:
         with self._lock:

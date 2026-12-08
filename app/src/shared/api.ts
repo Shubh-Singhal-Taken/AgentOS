@@ -169,6 +169,15 @@ export interface Connector {
   ready: boolean
   detail: string
   tools: string[]
+  /** True for apps that can be connected from the Integrations screen (Google, Slack, Discord). */
+  can_connect: boolean
+  /** Google and Slack: the permissions AgentOS asks for. Google only: the account and the OAuth client file. */
+  scopes?: string[]
+  account?: string | null
+  client_path?: string | null
+  /** GitHub only, while a device sign-in waits: the code to enter and where to enter it. */
+  user_code?: string | null
+  verification_uri?: string | null
 }
 
 export interface ToolInfo {
@@ -179,12 +188,109 @@ export interface ToolInfo {
   description: string
 }
 
+export interface RunRating {
+  rating: 'up' | 'down'
+  note: string
+}
+
+export interface Recommendation {
+  goal_text: string
+  runs: number
+  last_at: string
+}
+
+export type MemoryType = 'preference' | 'project' | 'team' | 'episode' | 'feedback'
+
+export interface MemoryItem {
+  item_id: string
+  type: MemoryType
+  content: string
+  /** "manual" (added on the Memory screen) or "run:<run id>" (saved by an agent during that run). */
+  source: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface AuditEvent {
+  seq: number
+  event_id: string
+  ts: string
+  /** profile:<id>, agent:<name>, supervisor, system or setup. */
+  actor: string
+  profile_id: string | null
+  run_id: string | null
+  event_type: string
+  /** Secrets are redacted by the backend before an event is written. */
+  payload: Record<string, unknown>
+  prev_hash: string
+  hash: string
+}
+
+export interface ChainCheck {
+  verified: boolean
+  events: number
+  first_bad_seq: number | null
+}
+
+export type FileScopeMode = 'selected_folders' | 'user_folders' | 'whole_pc'
+
+export interface KeyStatus {
+  name: string
+  purpose: string
+  /** Where the key comes from; the value itself never leaves the backend. */
+  source: 'stored' | 'env' | null
+}
+
+export interface ProviderOption {
+  id: string
+  label: string
+  default_model: string
+  key_name: string | null
+}
+
+export interface PolicyTool {
+  name: string
+  connector: string
+  description: string
+  default: RiskTier
+  effective: RiskTier
+}
+
+export interface SettingsData {
+  can_edit: boolean
+  llm: LlmStatus & {
+    models_folder: string
+    /** The endpoint in use (OpenAI-compatible only); never contains a key. */
+    base_url: string
+    saved: { provider: string; model: string; base_url: string } | null
+    providers: ProviderOption[]
+  }
+  keys: KeyStatus[]
+  file_scope: { mode: FileScopeMode; folders: string[] }
+  file_scope_chosen: boolean
+  has_started_run: boolean
+  policy: {
+    approval_expiry_minutes: number
+    min_expiry_minutes: number
+    max_expiry_minutes: number
+    tools: PolicyTool[]
+  }
+}
+
+export interface SettingsChange {
+  note: string | null
+  settings: SettingsData
+}
+
 export interface NotifyRequest {
   title: string
   body: string
+  /** The approval request this notification is about. Clicking the notification opens it in the Approval Center. */
+  approvalId?: string
 }
 
 export interface LlmStatus {
+  drive_notice?: string | null
   provider: string
   label: string
   model: string
@@ -204,4 +310,7 @@ export interface AgentOsBridge {
   decide: (request: DecisionRequest) => Promise<ApiResult<Approval>>
   /** A Windows notification (for example, a new approval request). */
   notify: (request: NotifyRequest) => Promise<void>
+  /** Calls `listener` with an approval ID when a person clicks an approval notification in Windows. Returns a function
+   * that stops listening. */
+  onOpenApproval: (listener: (approvalId: string) => void) => () => void
 }

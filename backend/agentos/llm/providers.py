@@ -19,7 +19,10 @@ from urllib.parse import urlparse
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from agentos.orchestration.goal import GoalInterpreter, InterpreterFactory
 from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanGenerator
+from agentos.orchestration.replanning import Replanner, ReplannerFactory
+from agentos.orchestration.resources import UsageRecorder
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
 
 Provider = Literal["gemini", "groq", "ollama", "openai_compatible"]
@@ -161,19 +164,49 @@ def build_chat_model(settings: LlmSettings, read_secret: SecretReader) -> tuple[
     return ChatOllama(model=settings.model, base_url=settings.ollama_base_url, temperature=0), ()
 
 
-def reasoner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader) -> ReasonerFactory:
+def reasoner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
+                  usage: UsageRecorder | None = None) -> ReasonerFactory:
     """The model that writes reasoning steps (agendas, summaries). Same provider and key as planning."""
     from agentos.llm.reasoner import LangChainReasoner
 
     def make() -> Reasoner:
         settings = read_settings()
         model, mask = build_chat_model(settings, read_secret)
-        return LangChainReasoner(model, f"{settings.label} ({settings.model})", mask)
+        return LangChainReasoner(model, f"{settings.label} ({settings.model})", mask, usage=usage)
 
     return make
 
 
-def planner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader) -> GeneratorFactory:
+def interpreter_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
+                  usage: UsageRecorder | None = None) -> InterpreterFactory:
+    """The production source-grounded goal interpreter, using the same provider settings as planning."""
+    from agentos.llm.interpreter import LangChainGoalInterpreter
+
+    def make() -> GoalInterpreter:
+        settings = read_settings()
+        model, mask = build_chat_model(settings, read_secret)
+        return LangChainGoalInterpreter(model, f"{settings.label} ({settings.model})", mask,
+                                        structured_method=settings.structured_method, usage=usage)
+
+    return make
+
+
+def replanner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
+                  usage: UsageRecorder | None = None) -> ReplannerFactory:
+    """The bounded recovery planner, using the same selected provider and structured-output settings."""
+    from agentos.llm.replanner import LangChainReplanner
+
+    def make() -> Replanner:
+        settings = read_settings()
+        model, mask = build_chat_model(settings, read_secret)
+        return LangChainReplanner(model, f"{settings.label} ({settings.model})", mask,
+                                  structured_method=settings.structured_method, usage=usage)
+
+    return make
+
+
+def planner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
+                  usage: UsageRecorder | None = None) -> GeneratorFactory:
     """Settings and keys are read on every planning request, so a newly added key works without a restart."""
     from agentos.llm.generator import LangChainPlanGenerator
 
@@ -181,6 +214,6 @@ def planner_factory(read_settings: Callable[[], LlmSettings], read_secret: Secre
         settings = read_settings()
         model, mask = build_chat_model(settings, read_secret)
         return LangChainPlanGenerator(model, f"{settings.label} ({settings.model})", mask,
-                                      structured_method=settings.structured_method)
+                                      structured_method=settings.structured_method, usage=usage)
 
     return make

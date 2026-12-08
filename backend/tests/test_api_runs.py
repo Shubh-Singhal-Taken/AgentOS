@@ -119,9 +119,12 @@ def test_tools_endpoint_lists_the_catalog_with_risk_tiers(client: TestClient) ->
     tools = client.get("/api/tools", headers=headers(admin["profile_id"])).json()["data"]
 
     by_name = {t["name"]: t for t in tools}
-    assert len(tools) == 16
+    assert len(tools) == 22
+    assert by_name["github.create_issue"]["risk"] == "high_impact"
     assert by_name["gmail.send"]["risk"] == "high_impact"
     assert by_name["files.read"]["risk"] == "read"
+    assert by_name["slack.read_channel_history"]["risk"] == "read"
+    assert by_name["slack.post_message"]["risk"] == "high_impact"
 
 
 def test_audit_chain_verifies_after_planning(client: TestClient) -> None:

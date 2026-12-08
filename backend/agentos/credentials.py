@@ -27,6 +27,18 @@ def get_secret(name: str) -> str | None:
     return value.strip() or None
 
 
+def secret_source(name: str) -> str | None:
+    """Where a secret comes from: "stored" (Credential Manager), "env" (environment or backend/.env) or None. Never
+    the value itself."""
+    try:
+        stored = keyring.get_password(SERVICE, name)
+    except KeyringError:
+        stored = None
+    if stored and stored.strip():
+        return "stored"
+    return "env" if os.environ.get(name, "").strip() else None
+
+
 def set_secret(name: str, value: str) -> None:
     keyring.set_password(SERVICE, name, value)
 

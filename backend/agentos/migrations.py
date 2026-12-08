@@ -139,4 +139,106 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX idx_tool_calls_run ON tool_calls(run_id, step_key);
         """,
     ),
+    (
+        4,
+        """
+        CREATE VIRTUAL TABLE memory_vectors USING vec0(
+            item_id TEXT PRIMARY KEY, profile_id TEXT PARTITION KEY, embedding FLOAT[384] distance_metric=cosine
+        );
+        CREATE TRIGGER memory_vectors_invalidate AFTER UPDATE OF content ON memory_items
+        BEGIN
+            DELETE FROM memory_vectors WHERE item_id=OLD.item_id AND profile_id=OLD.profile_id;
+        END;
+        CREATE TRIGGER memory_vectors_delete AFTER DELETE ON memory_items
+        BEGIN
+            DELETE FROM memory_vectors WHERE item_id=OLD.item_id AND profile_id=OLD.profile_id;
+        END;
+        """,
+    ),
+    (
+        5,
+        """
+        -- Typed GoalInterpretation persisted per run; NULL keeps pre-W02 runs compatible.
+        ALTER TABLE runs ADD COLUMN interpretation_json TEXT;
+        """,
+    ),
+    (
+        6,
+        """
+        -- Explicit bounded recovery history; original steps remain visible with supersession metadata.
+        CREATE TABLE replans (
+            attempt_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+            attempt INTEGER NOT NULL, trigger_step_key TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL,
+            affected_keys_json TEXT NOT NULL, allowed_keys_json TEXT NOT NULL,
+            replacement_keys_json TEXT NOT NULL DEFAULT '[]', error_json TEXT,
+            created_at TEXT NOT NULL, finished_at TEXT, exhausted_at TEXT,
+            UNIQUE(run_id, attempt)
+        );
+        CREATE INDEX idx_replans_run ON replans(run_id, attempt);
+        ALTER TABLE plan_steps ADD COLUMN replan_id TEXT;
+        ALTER TABLE plan_steps ADD COLUMN superseded_by TEXT;
+        CREATE INDEX idx_plan_steps_replan ON plan_steps(replan_id);
+        """,
+    ),
+    (
+        7,
+        """
+        -- W05-A durable limits and actual consumption. NULL token values mean usage was not reported.
+        ALTER TABLE runs ADD COLUMN active_time_limit_seconds INTEGER NOT NULL DEFAULT 600;
+        ALTER TABLE runs ADD COLUMN tool_call_limit INTEGER NOT NULL DEFAULT 30;
+        ALTER TABLE runs ADD COLUMN token_budget INTEGER DEFAULT 100000;
+        ALTER TABLE runs ADD COLUMN active_time_ms INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE runs ADD COLUMN tool_call_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE runs ADD COLUMN input_tokens INTEGER;
+        ALTER TABLE runs ADD COLUMN output_tokens INTEGER;
+        ALTER TABLE runs ADD COLUMN total_tokens INTEGER;
+        ALTER TABLE runs ADD COLUMN llm_call_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE runs ADD COLUMN token_usage_available INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE runs ADD COLUMN replan_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE runs ADD COLUMN limit_reason TEXT;
+        ALTER TABLE runs ADD COLUMN active_started_at TEXT;
+        ALTER TABLE runs ADD COLUMN queue_requested_at TEXT;
+        CREATE INDEX idx_runs_active_status ON runs(status);
+        CREATE INDEX idx_runs_resource_queue ON runs(status, queue_requested_at);
+        """,
+    ),
+    (
+        8,
+        """
+        -- W05-B: one record per real attempt at a side effect, keyed by run, step and approved payload hash, so a lost
+        -- response is recovered by checking the app instead of acting twice. detail_json holds safe metadata only.
+        CREATE TABLE action_attempts (
+            attempt_id      TEXT PRIMARY KEY,
+            idempotency_key TEXT NOT NULL,
+            run_id          TEXT NOT NULL,
+            step_key        TEXT NOT NULL,
+            tool            TEXT NOT NULL,
+            payload_hash    TEXT NOT NULL,
+            approval_id     TEXT,
+            status          TEXT NOT NULL CHECK (status IN ('started', 'succeeded', 'failed', 'uncertain', 'recovered')),
+            external_ref    TEXT,
+            detail_json     TEXT NOT NULL DEFAULT '{}',
+            started_at      TEXT NOT NULL,
+            finished_at     TEXT
+        );
+        CREATE INDEX idx_action_attempts_key ON action_attempts(idempotency_key, started_at);
+        CREATE INDEX idx_action_attempts_run ON action_attempts(run_id, step_key);
+        ALTER TABLE approvals ADD COLUMN reissued_from TEXT;
+        """,
+    ),
+    (
+        9,
+        """
+        -- W06: a person's decision about a recommended goal. goal_key is a hash of the normalised goal text, so the
+        -- goal itself is not copied here. snoozed_until is NULL for a dismissal.
+        CREATE TABLE recommendation_states (
+            profile_id    TEXT NOT NULL REFERENCES profiles(profile_id),
+            goal_key      TEXT NOT NULL,
+            state         TEXT NOT NULL CHECK (state IN ('dismissed', 'snoozed')),
+            snoozed_until TEXT,
+            updated_at    TEXT NOT NULL,
+            PRIMARY KEY (profile_id, goal_key)
+        );
+        """,
+    ),
 ]

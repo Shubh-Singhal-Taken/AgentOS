@@ -14,7 +14,9 @@ from agentos.db import Database
 
 MODULES = (
     "uvicorn", "fastapi", "pydantic", "httpx",
-    "langchain_google_genai", "langchain_groq", "langchain_ollama",
+    "langchain_google_genai", "langchain_groq", "langchain_ollama", "langchain_openai",
+    "agentos.tools.slack", "agentos.tools.github", "agentos.api_settings", "agentos.api_memory", "agentos.api_activity",
+    "agentos.settings_store", "agentos.memory_store", "agentos.adaptation", "fastembed", "sqlite_vec",
     "win32com.client", "pythoncom", "send2trash", "pypdf", "docx", "keyring",
 )
 

@@ -19,6 +19,9 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agentos.api import PROFILE_HEADER, ApiError, router
+from agentos.api_activity import activity_router
+from agentos.api_memory import memory_router
+from agentos.api_settings import settings_router
 from agentos.orchestration.states import InvalidTransition
 from agentos.services import AppServices
 
@@ -116,4 +119,7 @@ def create_app(settings: Settings, services: AppServices | None = None) -> FastA
 
     _register_error_handlers(app)
     app.include_router(router)
+    app.include_router(settings_router)
+    app.include_router(memory_router)
+    app.include_router(activity_router)
     return app

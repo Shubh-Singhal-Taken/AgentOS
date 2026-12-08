@@ -3,17 +3,22 @@ node_modules/
 .venv/
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
 
-# Build output
+# Build output and logs
 app/out/
 app/dist/
+dist/
 packaging/build/
 packaging/dist/
+packaging/*.log
 *.spec.bak
 
 # Secrets and local data (never commit)
 docs/submitted/
 .env
+.env.*
 *.env
 !.env.example
 client_secret*.json
@@ -21,11 +26,19 @@ client_secret*.json
 *.sqlite3
 *.db
 
-# Tool caches
+# Tool, test, and coverage caches
 .pytest_cache/
 .pytest-tmp/
 pytest-tmp/
+.coverage
+htmlcov/
+coverage.xml
+.ruff_cache/
+.mypy_cache/
 .impeccable/
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
+
+# Slack CLI / agent skill files created during setup (not project code)
+/agentos/

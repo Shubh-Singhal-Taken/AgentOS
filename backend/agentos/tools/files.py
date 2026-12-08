@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import os
 import re
 import shutil
 import stat
 import string
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +34,12 @@ SCOPE_MODES = ("selected_folders", "user_folders", "whole_pc")
 MAX_READ_CHARS = 60_000
 MAX_READ_BYTES = 25 * 1024 * 1024
 MAX_SCAN_FILES = 20_000
+MAX_CONTENT_SCAN_BYTES = 256 * 1024
+MAX_SCAN_READ_BYTES = 32 * 1024 * 1024
+SCAN_TIME_BUDGET_S = 6.0
+MAX_INCLUDED_TEXTS = 5
+MAX_INCLUDED_CHARS = 8_000
+INDEX_OVERFETCH = 3
 MAX_TERMS = 6
 DRIVE_FIXED = 3
 ERROR_NOT_SAME_DEVICE = 17  # Windows: rename across drives
@@ -160,15 +168,73 @@ def _sql_path(root: Path) -> str:
 
 
 def build_search_sql(query: str, roots: tuple[Path, ...], limit: int) -> str:
-    """Windows Search SQL. Terms are reduced to letters, digits, '-' and '.', so quotes and wildcards cannot leak in."""
+    """Windows Search SQL. Terms are reduced to letters, digits, '-' and '.', so quotes and wildcards cannot leak in.
+    Any term may match the path or the content; results are ranked again by how many terms they contain."""
     terms = _terms(query)
     if not terms:
         raise ToolError("validation", "The search needs at least one word.")
     scope = " OR ".join(f"SCOPE='file:{_sql_path(r)}'" for r in roots)
-    names = " AND ".join(f"System.FileName LIKE '%{t}%'" for t in terms)
-    content = " AND ".join(f'"{t}"' for t in terms)
+    paths = " OR ".join(f"System.ItemPathDisplay LIKE '%{t}%'" for t in terms)
     return (f"SELECT TOP {int(limit)} System.ItemPathDisplay FROM SYSTEMINDEX "
-            f"WHERE ({scope}) AND (({names}) OR CONTAINS(*, '{content}'))")
+            f"WHERE ({scope}) AND (FREETEXT(*, '{' '.join(terms)}') OR {paths}) ORDER BY System.Search.Rank DESC")
+
+
+def _path_terms(path: Path, wanted: list[str]) -> set[str]:
+    text = str(path).lower()
+    return {t for t in wanted if t in text}
+
+
+def _content_terms(path: Path, wanted: list[str]) -> set[str]:
+    if path.suffix.lower() not in TEXT_SUFFIXES:
+        return set()
+    try:
+        if path.stat().st_size > MAX_CONTENT_SCAN_BYTES:
+            return set()
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return set()
+    return {t for t in wanted if t in text}
+
+
+def _needed(terms: list[str]) -> int:
+    """A file must contain at least half of the search words (in its path or text) to count as a match."""
+    return max(1, math.ceil(len(terms) / 2))
+
+
+def _below_root(path: Path, roots: tuple[Path, ...]) -> Path:
+    for root in roots:
+        if is_within(path, root):
+            return Path(os.path.relpath(path, root))
+    return Path(path.name)
+
+
+def _best_first(scored: list[tuple[int, float, Path]]) -> list[Path]:
+    return [path for _, _, path in sorted(scored, key=lambda item: (item[0], item[1]), reverse=True)]
+
+
+class _ScanBudget:
+    """Keeps a folder scan bounded however large the scope is: number of files, total time and bytes read."""
+
+    def __init__(self) -> None:
+        self.files = 0
+        self.bytes_read = 0
+        self.deadline = time.monotonic() + SCAN_TIME_BUDGET_S
+
+    def exhausted(self) -> bool:
+        self.files += 1
+        return self.files > MAX_SCAN_FILES or time.monotonic() > self.deadline
+
+    def may_read(self, path: Path) -> bool:
+        if path.suffix.lower() not in TEXT_SUFFIXES or self.bytes_read > MAX_SCAN_READ_BYTES:
+            return False
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return False
+        if size > MAX_CONTENT_SCAN_BYTES:
+            return False
+        self.bytes_read += size
+        return True
 
 
 class SearchIndex(Protocol):
@@ -253,18 +319,44 @@ class FileTools:
     def _guard(self) -> PathGuard:
         return PathGuard(self._scope(), self._protected)
 
-    def _scan(self, guard: PathGuard, roots: tuple[Path, ...], terms: list[str]) -> Iterator[Path]:
+    def _scan(self, guard: PathGuard, roots: tuple[Path, ...], terms: list[str]) -> list[Path]:
+        """Walk the scope within fixed limits (files, time and bytes read) and rank files by how many search words
+        appear in their path below the scope folder, or in their text. Best match first, newest first on ties."""
         wanted = [t.lower() for t in terms]
-        seen = 0
+        needed = _needed(wanted)
+        scored: list[tuple[int, float, Path]] = []
+        budget = _ScanBudget()
         for root in roots:
             for folder, dirs, files in os.walk(root):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and guard.allowed(Path(folder) / d)]
                 for name in files:
-                    seen += 1
-                    if seen > MAX_SCAN_FILES:
-                        return
-                    if all(t in name.lower() for t in wanted):
-                        yield Path(folder) / name
+                    if budget.exhausted():
+                        return _best_first(scored)
+                    path = Path(folder) / name
+                    matched = _path_terms(path.relative_to(root), wanted)
+                    if len(matched) < len(wanted) and budget.may_read(path):
+                        matched |= _content_terms(path, wanted)
+                    if len(matched) >= needed:
+                        try:
+                            scored.append((len(matched), path.stat().st_mtime, path))
+                        except OSError:
+                            continue  # removed or locked while scanning
+        return _best_first(scored)
+
+    def _rank(self, found: list[Path], terms: list[str], roots: tuple[Path, ...]) -> list[Path]:
+        """Index results come in the index's own rank order; put the ones with the most search words below the scope
+        folder first, so the scope's own path (user name, Documents...) does not count as a match."""
+        wanted = [t.lower() for t in terms]
+        return sorted(found, key=lambda p: len(_path_terms(_below_root(p, roots), wanted)), reverse=True)
+
+    def _with_text(self, hits: list[dict[str, Any]]) -> None:
+        for hit in hits[:MAX_INCLUDED_TEXTS]:
+            try:
+                text = _read_text(Path(hit["path"]))
+            except ToolError as exc:
+                hit["text"], hit["truncated"] = f"(not readable: {exc.message})", False
+                continue
+            hit["text"], hit["truncated"] = text[:MAX_INCLUDED_CHARS], len(text) > MAX_INCLUDED_CHARS
 
     def search(self, args: FilesSearchArgs, context: ToolContext) -> ToolResult:
         guard = self._guard()
@@ -275,18 +367,20 @@ class FileTools:
             roots: tuple[Path, ...] = (folder,)
         else:
             roots = self._scope().roots()
+        terms = _terms(args.query)
         method = "the Windows Search index"
-        found: list[Path] | None = None
+        found: list[Path] = []
         if self._index is not None:
             try:
-                found = [Path(p) for p in self._index.search(build_search_sql(args.query, roots, args.max_results * 3))]
+                sql = build_search_sql(args.query, roots, args.max_results * INDEX_OVERFETCH)
+                found = self._rank([Path(p) for p in self._index.search(sql)], terms, roots)
             except ToolError:
                 raise
             except Exception as exc:  # index unavailable or service stopped: fall back to scanning
                 log.warning("Windows Search failed (%s); scanning folders instead", type(exc).__name__)
-        if found is None:
+        if not found:  # the index may not cover this folder (for example a project folder on another drive)
             method = "a folder scan"
-            found = list(self._scan(guard, roots, _terms(args.query)))
+            found = self._scan(guard, roots, terms)
         hits: list[dict[str, Any]] = []
         for path in found:
             if len(hits) >= args.max_results:
@@ -294,7 +388,10 @@ class FileTools:
             if path.is_file() and guard.allowed(path):
                 hits.append({"path": str(path), "name": path.name, "size": path.stat().st_size,
                              "modified": _modified(path)})
-        return ToolResult(hits, f"Found {len(hits)} file(s) matching \u201c{args.query}\u201d using {method}.",
+        if args.include_text:
+            self._with_text(hits)
+        read_note = f", with the text of {min(len(hits), MAX_INCLUDED_TEXTS)}" if args.include_text and hits else ""
+        return ToolResult(hits, f"Found {len(hits)} file(s) matching \u201c{args.query}\u201d using {method}{read_note}.",
                           verification="Each path was checked against the allowed scope.")
 
     def read(self, args: FilesPathArgs, context: ToolContext) -> ToolResult:
@@ -321,6 +418,24 @@ class FileTools:
             raise ToolError("failed", "The move could not be confirmed. Check both folders.")
         return ToolResult({"from": str(source), "to": str(destination)}, f"Moved {source.name} to {destination}.",
                           verification="Checked that the file is in the new place and gone from the old one.")
+
+    def recover_move(self, args: FilesMoveArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: an earlier move took effect if the file is at the destination and gone from the source."""
+        guard = self._guard()
+        source = guard.check(args.source, must_exist=False)
+        destination = guard.check(args.destination, must_exist=False)
+        if destination.is_file() and not source.exists():
+            return ToolResult({"from": str(source), "to": str(destination)}, f"{source.name} had already been moved.",
+                              verification="The file is already in the new place and gone from the old one.")
+        return None
+
+    def recover_delete(self, args: FilesPathArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: an earlier delete took effect if the file is no longer in its folder."""
+        path = self._guard().check(args.path, must_exist=False)
+        if path.exists():
+            return None
+        return ToolResult({"recycled": str(path)}, f"{path.name} had already left its folder.",
+                          verification="The file is no longer in its folder; check the Recycle Bin to restore it.")
 
     def delete(self, args: FilesPathArgs, context: ToolContext) -> ToolResult:
         path = self._guard().check(args.path)

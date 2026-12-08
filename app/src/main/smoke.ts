@@ -58,7 +58,11 @@ const SCREENS: ReadonlyArray<readonly [route: string, expected: string]> = [
   ['workspace', 'No runs yet'],
   ['orchestration', 'No runs yet'],
   ['approvals', 'No actions are waiting'],
-  ['integrations', 'files.search'],
+  ['integrations', 'slack.post_message'],
+  ['settings', 'Risk policy'],
+  ['memory', 'Remember something'],
+  ['audit', 'Verify chain'],
+  ['dashboard', 'approvals waiting for you'],
   ['command', 'Describe the outcome you want']
 ]
 
@@ -95,6 +99,13 @@ async function visitScreens(window: BrowserWindow): Promise<string | null> {
     await window.webContents.executeJavaScript(`window.location.hash = ${JSON.stringify(route)}`)
     const shown = await waitForText(window, expected)
     if (shown === null) return `#${route} never showed "${expected}" (${await pageText(window)})`
+    if (route === 'settings') {
+      const ready = await waitUntil(window, text => text.includes('Connected apps') && text.includes('GitHub'))
+      const cards = await window.webContents.executeJavaScript(
+        "['google','slack','discord','github'].every(name => document.getElementById('connector-'+name)?.closest('article')?.querySelector('button'))"
+      )
+      if (!ready || !cards) return 'Settings is missing its app connection controls'
+    }
     process.stdout.write(`SMOKE PASS: #${route} shows "${expected}"\n`)
     if (SMOKE_SCREENSHOT && route !== 'command') await capture(window, screenshotPath(route))
   }

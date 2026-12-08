@@ -70,6 +70,41 @@ def test_search_falls_back_to_scanning_and_finds_by_name(workspace: Path) -> Non
     assert result.verified
 
 
+def test_search_matches_words_in_folder_names_and_ranks_best_first(workspace: Path) -> None:
+    result = tools_for(workspace).search(FilesSearchArgs(query="Atlas Q3 notes pricing"), CTX)
+
+    assert result.output[0]["name"] == "pricing.md"
+    assert {hit["name"] for hit in result.output} == {"pricing.md", "roadmap.txt"}
+
+
+def test_the_scope_folders_own_name_does_not_match_every_file(workspace: Path) -> None:
+    result = tools_for(workspace).search(FilesSearchArgs(query="Atlas"), CTX)  # the scope folder is named Atlas
+
+    assert result.output == []
+
+
+def test_search_can_return_the_text_of_the_matches(workspace: Path) -> None:
+    result = tools_for(workspace).search(FilesSearchArgs(query="Q3 notes", include_text=True), CTX)
+
+    texts = {hit["name"]: hit["text"] for hit in result.output}
+    assert "Tier B moves to 12 EUR." in texts["pricing.md"]
+    assert "with the text of 2" in result.summary
+
+
+def test_search_scans_the_folder_when_the_index_has_no_matches(workspace: Path) -> None:
+    class EmptyIndex:
+        def search(self, sql: str) -> list[str]:
+            return []
+
+    scope = FileScope(mode="selected_folders", folders=(str(workspace),))
+    tools = FileTools(lambda: scope, search_index=EmptyIndex())
+
+    result = tools.search(FilesSearchArgs(query="roadmap"), CTX)
+
+    assert [hit["name"] for hit in result.output] == ["roadmap.txt"]
+    assert "folder scan" in result.summary
+
+
 def test_search_sql_strips_quotes_and_wildcards() -> None:
     sql = build_search_sql("pricing' OR 1=1 --%_", (Path(r"C:\Users\someone\Documents"),), limit=10)
 

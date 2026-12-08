@@ -13,8 +13,8 @@
 1. **Install:** `AgentOS-Setup.exe` installs on Windows 10/11 and runs without Python or Node installed.
 2. **Flagship workflow W-01:**
    - One goal produces a plan preview.
-   - Three steps run in parallel: read the Discord channel, summarise a notes folder, find free Calendar slots.
-   - Three approvals follow: the Calendar invite, the Gmail email and the Discord post.
+   - Three steps run in parallel: read the team channel (Slack, or Discord), summarise a notes folder, find free Calendar slots.
+   - Three approvals follow: the Calendar invite, the Gmail email and the Slack (or Discord) post.
    - Every action is verified against the real app, and the run ends with an honest final status.
 3. **Governance:** high-impact actions never run without approval of the exact payload. Editing a payload forces a new approval, rejecting it means nothing is sent, and approvals expire after 15 minutes.
 4. **Memory:** preferences and team facts are remembered per profile and recalled in later plans. The user can view, edit and delete them.
@@ -26,7 +26,7 @@
 
 | Area | Approved PRD | This plan | Why |
 |---|---|---|---|
-| Team chat connector | Slack (P0) | **Discord** (P0); Slack stays on the roadmap | You have no Slack. Discord is free, and small bots need no review |
+| Team chat connector | Slack (P0) | **Discord** (P0); Slack stays on the roadmap. **Updated Day 4: Slack built as well** (bot token, `slack.list_channels`, `slack.read_channel_history`, `slack.post_message`), so both ship | You had no Slack, and Discord is free with no review for small bots. Problem Statement 37 names Slack, so it was added on Day 4 using a free workspace and the app manifest in `docs/testing/` |
 | Project tool | Jira (P1) | **GitHub** issues and pull requests (Should) | Free. The device-code login needs no secret in the .exe |
 | Microsoft 365 | P2 | **Stretch.** Outlook mail and calendar through Microsoft Graph, only if Days 1–5 finish early; otherwise right after 6 Dec | ~1 day of work. College and work accounts may need IT-admin consent for mail access |
 | File scope | Allow-listed sandbox folders | Scope switch: **Selected folders** (default) / **My user folders** / **Whole PC (find and read)** | Your request. See §5 for the safety rules |
@@ -36,8 +36,8 @@
 | Local model location | — | Settings → **Local model folder**, which may point to a **pendrive** (formatted exFAT or NTFS, because FAT32 can't hold files over 4 GB). AgentOS finds the folder again when the drive letter changes. If the pendrive is unplugged, it says so and falls back to the cloud model | Lets you carry the model to a demo PC with no internet. The pendrive only stores the model; the PC's RAM and graphics card still do the work |
 | Web research | Provider not chosen (D-08) | **Tavily** free plan (1,000 credits a month) | Free, no card, simple API |
 | Installer | P1 | **P0, Day 5** | You need the .exe |
-| Distribution | — | **Each installation is self-contained.** Every user brings their own API key, Discord bot and accounts. Google sign-in uses your project for up to 100 test users, or the user's own Google OAuth client (entered on the setup screen) | No server and no shared quota. Nothing secret is embedded in the .exe |
-| Persona and journey data | Slack channel `#atlas-dev` | Discord channel `#atlas-dev` | Follows the connector change |
+| Distribution | — | **Each installation is self-contained.** Every user brings their own API key, Slack app or Discord bot, and accounts. Google sign-in uses your project for up to 100 test users, or the user's own Google OAuth client (entered on the setup screen) | No server and no shared quota. Nothing secret is embedded in the .exe |
+| Persona and journey data | Slack channel `#atlas-dev` | Discord channel `#atlas-dev`; **from Day 4 also the Slack channel `#atlas-dev`, as specified** | Follows the connector change |
 | Orchestration engine (decided on Day 2) | LangGraph supervisor graph | **Custom execution engine** on the same SQLite database: one coordinator per run, a pool of 4 worker threads for parallel steps, state saved after every step | Approvals, retries and resume rules are the safety core of AgentOS, so they are written as explicit, tested code rather than framework behaviour. It also keeps LangGraph out of the installer. The design is the same as planned: supervisor plan → parallel dispatch → approval pause → verify → final report. The submitted reports name LangGraph; this row records the change |
 | Live updates (decided on Day 2) | Server-Sent Events | **Polling** the local backend about every 0.75 s while a run is active | Simpler and more robust behind the Electron main-process proxy; the backend is on the same PC, so the cost is negligible |
 
@@ -55,7 +55,7 @@ Versions were checked on 1 Dec 2026 and will be pinned in lockfiles.
 | LLM | LangChain integrations: `langchain-google-genai`, `langchain-groq`, `langchain-ollama`, selected in Settings. Structured (JSON-schema) plan output |
 | Storage | SQLite (WAL) + `sqlite-vec` for memory vectors + `fastembed` (small English embedding model, CPU) |
 | Secrets | Windows Credential Manager through `keyring`. Tokens never reach the renderer, the database or the logs |
-| Connectors | Gmail and Calendar (`google-api-python-client`, `google-auth-oauthlib`, loopback sign-in with PKCE) · Discord REST API (bot token, `httpx`) · GitHub REST API (OAuth device flow) · Windows Search (`pywin32`/OLE DB) + `send2trash` · Tavily |
+| Connectors | Gmail and Calendar (`google-api-python-client`, `google-auth-oauthlib`, loopback sign-in with PKCE) · Slack Web API (bot token from the user's own app, `httpx`) · Discord REST API (bot token, `httpx`) · GitHub REST API (OAuth device flow) · Windows Search (`pywin32`/OLE DB) + `send2trash` · Tavily |
 | Tests | pytest (unit and orchestration, using fake LLM and fake tools), a scripted integration smoke test against real test accounts, and a 20-task benchmark runner |
 | Packaging | PyInstaller (backend as a one-folder executable) inside electron-builder (NSIS installer `AgentOS-Setup.exe`) |
 
@@ -69,7 +69,7 @@ AgentOS/
 │   └── src/renderer/        9 screens + shared components (from the prototype's design tokens)
 ├── backend/                 Python (uv project)
 │   ├── agentos/
-│   │   ├── api/             REST + Server-Sent Events, role checks
+│   │   ├── api/             REST polling, role checks
 │   │   ├── orchestration/   supervisor graph, plan schema, worker agents
 │   │   ├── tools/           registry, executor, verifiers
 │   │   ├── connectors/      google/, discord/, github/, files/, web/  (microsoft/ = stretch)

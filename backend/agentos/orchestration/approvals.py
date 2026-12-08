@@ -63,6 +63,7 @@ class ApprovalView:
     decided_by: str | None
     reason: str | None
     edited_from: str | None
+    reissued_from: str | None = None  # W05-B: the expired request this one asks again for (same payload)
 
     @property
     def tool(self) -> str:
@@ -77,13 +78,15 @@ class ApprovalView:
         return {"approval_id": self.approval_id, "run_id": self.run_id, "step_key": self.step_key,
                 "tool": self.tool, "payload": self.payload, "payload_hash": self.payload_hash, "status": self.status,
                 "requested_at": self.requested_at, "expires_at": self.expires_at, "decided_at": self.decided_at,
-                "decided_by": self.decided_by, "reason": self.reason, "edited_from": self.edited_from}
+                "decided_by": self.decided_by, "reason": self.reason, "edited_from": self.edited_from,
+                "reissued_from": self.reissued_from}
 
 
 def _from_row(row: sqlite3.Row) -> ApprovalView:
+    reissued = row["reissued_from"] if "reissued_from" in row.keys() else None
     return ApprovalView(row["approval_id"], row["run_id"], row["step_key"], json.loads(row["payload_json"]),
                         row["payload_hash"], row["status"], row["requested_at"], row["expires_at"],
-                        row["decided_at"], row["decided_by"], row["reason"], row["edited_from"])
+                        row["decided_at"], row["decided_by"], row["reason"], row["edited_from"], reissued)
 
 
 class ApprovalService:
@@ -133,7 +136,7 @@ class ApprovalService:
     # ---- writing ----------------------------------------------------------------------------------------------
 
     def request(self, run_id: str, step_key: str, payload: dict[str, Any], *, edited_from: str | None = None,
-                actor: str = SYSTEM) -> ApprovalView:
+                actor: str = SYSTEM, reissued_from: str | None = None) -> ApprovalView:
         """Open a request for this exact payload. Asking again for the same payload returns the open request;
         a different payload replaces it."""
         digest = payload_hash(payload)
@@ -147,13 +150,14 @@ class ApprovalService:
             approval_id = uuid.uuid4().hex
             self.db.execute(
                 "INSERT INTO approvals (approval_id, run_id, step_key, payload_json, payload_hash, status, requested_at,"
-                " expires_at, edited_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " expires_at, edited_from, reissued_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (approval_id, run_id, step_key, canonical_json(payload), digest, PENDING, _iso(now),
-                 _iso(now + self.expiry), edited_from),
+                 _iso(now + self.expiry), edited_from, reissued_from),
             )
             self.audit.append("approval.requested", actor=actor, run_id=run_id, payload={
                 "approval_id": approval_id, "step": step_key, "tool": payload.get("tool"), "payload_hash": digest,
-                "args": payload.get("args"), "edited_from": edited_from, "expires_at": _iso(now + self.expiry)})
+                "args": payload.get("args"), "edited_from": edited_from, "reissued_from": reissued_from,
+                "expires_at": _iso(now + self.expiry)})
         view = self.get(approval_id)
         if view is None:  # the insert above committed, so this means the database is broken
             raise RuntimeError("The approval request was not saved.")
@@ -175,6 +179,21 @@ class ApprovalService:
                                                       "tool": approval.tool, "payload_hash": approval.payload_hash,
                                                       "reason": reason})
         return True
+
+    def retire_step(self, run_id: str, step_key: str, reason: str) -> int:
+        """Invalidate every pending or approved request for a step, so none of them can authorize a later attempt.
+        A retried action always needs a new request and a new decision."""
+        with self.db.transaction():
+            rows = self.db.query("SELECT * FROM approvals WHERE run_id = ? AND step_key = ? AND status IN (?, ?)",
+                                 (run_id, step_key, PENDING, APPROVED))
+            for row in rows:
+                old = _from_row(row)
+                self.db.execute("UPDATE approvals SET status = ?, reason = ? WHERE approval_id = ?",
+                                (INVALIDATED, reason, old.approval_id))
+                self.audit.append("approval.invalidated", actor=SYSTEM, run_id=run_id, payload={
+                    "approval_id": old.approval_id, "step": step_key, "tool": old.tool,
+                    "payload_hash": old.payload_hash, "reason": reason, "was": old.status})
+        return len(rows)
 
     def invalidate_run(self, run_id: str, reason: str) -> int:
         pending = self.list(status=PENDING, run_id=run_id)

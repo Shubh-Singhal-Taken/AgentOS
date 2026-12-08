@@ -2,6 +2,8 @@
 import { useState } from 'react'
 import type { PlanStep, Profile, Run, RunStatus, StepStatus } from '../../../shared/api'
 import { FinalReportPanel } from '../components/FinalReport'
+import { RunFeedback } from '../components/RunFeedback'
+import { NoticeView, useAction } from '../components/useAction'
 import { RunStatusPill, StepStatusPill, stepLabel, stepTone } from '../components/status'
 import { AgentChip, Callout, Icon, RiskBadge } from '../components/ui'
 import { api, describeError, errorMessage, isActive } from '../lib/api'
@@ -49,7 +51,10 @@ function OutputView({ output }: { output: unknown }) {
   return <pre className="output">{shown}</pre>
 }
 
-function StepCard({ step }: { step: PlanStep }) {
+function StepCard({ step, retry, reload }: { step: PlanStep; retry?: () => ReturnType<typeof api.retryStep>; reload: () => void }) {
+  const action = useAction(reload)
+  const app = step.tool?.split('.')[0] ?? ''
+  const connector = ({ gmail: 'Google', calendar: 'Google', discord: 'Discord', slack: 'Slack', web: 'Web research', github: 'GitHub' } as Record<string, string>)[app] ?? app
   const endedBadly = ENDED_BADLY.has(step.status)
   const hasOutput = step.output !== undefined && step.output !== null
   return (
@@ -68,6 +73,14 @@ function StepCard({ step }: { step: PlanStep }) {
         {step.attempts > 1 && <span className="num">{step.attempts} attempts</span>}
       </div>
       {endedBadly && step.error && <p className="step-error">{step.error.message}</p>}
+      {retry && step.tool && step.status === 'failed' && step.risk_tier === 'read' && !step.requires_approval &&
+        ['not_connected', 'transient'].includes(step.error?.class ?? '') && (
+          <div className="row">
+            {step.error?.class === 'not_connected' && <a className="btn" href="#integrations">Reconnect {connector}</a>}
+            <button className="btn" disabled={action.busy} onClick={() => void action.run(retry, () => null)}>Retry step</button>
+          </div>
+      )}
+      <NoticeView notice={action.notice} />
       {!endedBadly && step.summary && <p className="step-summary">{step.summary}</p>}
       {step.verification && (
         <span className="small verified">
@@ -153,7 +166,10 @@ function RunDetail({ profile, runId }: { profile: Profile; runId: string }) {
   return (
     <RunView
       run={run.data}
+      profileId={profile.profile_id}
       isAuditor={profile.role === 'auditor'}
+      canManage={profile.role === 'admin'}
+      reload={run.reload}
       busy={busy}
       actionError={actionError ?? run.error}
       confirmingCancel={confirmingCancel}
@@ -167,7 +183,10 @@ function RunDetail({ profile, runId }: { profile: Profile; runId: string }) {
 
 interface RunViewProps {
   run: Run
+  profileId: string
   isAuditor: boolean
+  canManage: boolean
+  reload: () => void
   busy: 'start' | 'cancel' | null
   actionError: string | null
   confirmingCancel: boolean
@@ -178,9 +197,9 @@ interface RunViewProps {
 }
 
 function RunView(props: RunViewProps) {
-  const { run, isAuditor, busy, actionError, confirmingCancel } = props
+  const { run, profileId, isAuditor, busy, actionError, confirmingCancel } = props
   const waiting = run.steps.filter((s) => s.status === 'awaiting_approval')
-  const canAct = !isAuditor
+  const canAct = !isAuditor && (props.canManage || run.profile_id === profileId)
   return (
     <>
       <div className="stack" style={{ gap: 12 }}>
@@ -263,6 +282,9 @@ function RunView(props: RunViewProps) {
 
       {run.steps.length > 0 && <Progress steps={run.steps} />}
       {run.final_report && <FinalReportPanel report={run.final_report} />}
+      {run.final_report && run.profile_id === profileId && (
+        <RunFeedback key={run.run_id} profileId={profileId} runId={run.run_id} />
+      )}
 
       <section className="stack" aria-labelledby="timeline-title">
         <h2 id="timeline-title" className="label">
@@ -270,7 +292,8 @@ function RunView(props: RunViewProps) {
         </h2>
         <ol className="timeline">
           {run.steps.map((step) => (
-            <StepCard key={step.key} step={step} />
+            <StepCard key={step.key} step={step} reload={props.reload} retry={canAct && run.status !== 'CANCELLED'
+              ? () => api.retryStep(profileId, run.run_id, step.key) : undefined} />
           ))}
         </ol>
       </section>
