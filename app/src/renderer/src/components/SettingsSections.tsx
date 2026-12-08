@@ -41,12 +41,14 @@ export function ModelSection({ data, profileId, onChanged }: SectionProps) {
   const [provider, setProvider] = useState(llm.saved?.provider ?? llm.provider)
   const [model, setModel] = useState(llm.saved?.model ?? llm.model)
   const [baseUrl, setBaseUrl] = useState(llm.saved?.base_url ?? llm.base_url)
+  const [folder, setFolder] = useState(llm.models_folder)
   const { busy, notice, run } = useAction(onChanged)
   const option = llm.providers.find((p) => p.id === provider)
 
   function save(event: FormEvent): void {
     event.preventDefault()
-    void run(() => api.saveLlm(profileId, { provider, model: model.trim(), base_url: baseUrl.trim() }), (data) => ({
+    void run(() => api.saveLlm(profileId, { provider, model: model.trim(), base_url: baseUrl.trim(),
+      models_folder: provider === 'ollama' ? folder.trim() : undefined }), (data) => ({
       tone: data.note ? 'info' : 'ok',
       text: data.note ? `Saved. ${data.note}` : 'Saved. The next plan uses this model.'
     }))
@@ -67,6 +69,7 @@ export function ModelSection({ data, profileId, onChanged }: SectionProps) {
         </span>
       </div>
       {llm.problem && <span className="small">{llm.problem}</span>}
+      {llm.drive_notice && <Callout tone="warn">{llm.drive_notice}</Callout>}
       {llm.privacy_note && (
         <Callout tone="info">
           <span className="small">{llm.privacy_note}</span>
@@ -109,6 +112,11 @@ export function ModelSection({ data, profileId, onChanged }: SectionProps) {
             </>
           )}
           {option?.key_name && <span className="small muted">Key: {option.key_name}. Add it under Keys below.</span>}
+          {provider === 'ollama' && <>
+            <label className="small" htmlFor="ollama-models">Ollama models folder (optional)</label>
+            <input className="input mono" id="ollama-models" value={folder} onChange={e => setFolder(e.target.value)} />
+            <span className="small muted">Choose the drive folder containing your installed models. If you switch from a cloud provider, AgentOS uses that provider when this drive is unplugged.</span>
+          </>}
           <div className="row">
             <button className="btn btn-primary" type="submit" disabled={busy}>
               Save model

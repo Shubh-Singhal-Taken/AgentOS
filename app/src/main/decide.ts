@@ -97,19 +97,35 @@ export async function decide(backend: BackendHandle, sender: WebContents, raw: u
   return backend.request<Approval>('POST', path, body, { ...headers, [CONFIRM_HEADER]: request.payloadHash })
 }
 
-/** A Windows notification, shown only while the AgentOS window is not in focus. Clicking it brings the window back. */
+/** The main process tells the page about a clicked approval notification on this channel, carrying only the approval
+ * ID that the notification was created with. */
+const OPEN_APPROVAL_CHANNEL = 'agentos:open-approval'
+
+/** The page chooses the title and body. An approval notification also names its approval, and nothing else is kept
+ * from the request, so no route, URL or script from the page can travel with a click. */
+export function parseNotification(raw: unknown): NotifyRequest | null {
+  if (!isPlainObject(raw)) return null
+  const { title, body, approvalId } = raw
+  if (typeof title !== 'string' || typeof body !== 'string') return null
+  if (approvalId === undefined) return { title, body }
+  if (typeof approvalId !== 'string' || !HEX_ID.test(approvalId)) return null
+  return { title, body, approvalId }
+}
+
+/** A Windows notification, shown only while the AgentOS window is not in focus. Clicking it brings the window back and,
+ * for an approval notification, opens that request in the Approval Center (through the page's own route for it). */
 export function notify(sender: WebContents, raw: unknown): void {
-  if (!isPlainObject(raw) || !Notification.isSupported()) return
-  const { title, body } = raw as Partial<NotifyRequest>
-  if (typeof title !== 'string' || typeof body !== 'string') return
+  const request = parseNotification(raw)
+  if (!request || !Notification.isSupported()) return
   const window = BrowserWindow.fromWebContents(sender)
   if (window?.isFocused()) return
-  const notification = new Notification({ title: title.slice(0, MAX_TITLE), body: body.slice(0, MAX_BODY) })
+  const notification = new Notification({ title: request.title.slice(0, MAX_TITLE), body: request.body.slice(0, MAX_BODY) })
   notification.on('click', () => {
     if (!window) return
     if (window.isMinimized()) window.restore()
     window.show()
     window.focus()
+    if (request.approvalId && !sender.isDestroyed()) sender.send(OPEN_APPROVAL_CHANNEL, request.approvalId)
   })
   notification.show()
 }

@@ -1,10 +1,12 @@
 /** Command Center (SCR-02): state a goal, answer a clarifying question if asked, review the validated plan. */
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { ApiResult, LlmStatus, Profile, Run } from '../../../shared/api'
+import { FailedRun } from '../components/FailedRun'
 import { navigate } from '../components/Shell'
 import { Callout } from '../components/ui'
 import { api, describeError, errorMessage } from '../lib/api'
 import { PlanPreview } from './PlanPreview'
+import { usePolled } from '../lib/usePolled'
 
 const GOAL_LIMIT = 2000
 const EXAMPLES = [
@@ -20,31 +22,8 @@ interface CommandCenterProps {
   llm: LlmStatus | null
 }
 
-function FailedRun({ run }: { run: Run }) {
-  if (run.error_class === 'llm_unavailable') {
-    return (
-      <Callout tone="danger" role="alert">
-        <b>The AI model could not make a plan.</b> Nothing was run or sent.
-        <span className="small">{run.errors[0]}</span>
-      </Callout>
-    )
-  }
-  return (
-    <Callout tone="danger" role="alert">
-      <b>AgentOS could not build a valid plan for this goal.</b> Nothing was run. Rephrase the goal and try again.
-      <details className="small">
-        <summary>Why the plan was rejected</summary>
-        <ul>
-          {run.errors.map((e) => (
-            <li key={e}>{e}</li>
-          ))}
-        </ul>
-      </details>
-    </Callout>
-  )
-}
-
-export function CommandCenter({ profile, llm }: CommandCenterProps) {
+export function CommandCenter({ profile, llm: initialModel }: CommandCenterProps) {
+  const llm = usePolled(api.llmStatus, 'command-model', () => 3000).data ?? initialModel
   const [goal, setGoal] = useState('')
   const [answer, setAnswer] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
@@ -123,6 +102,7 @@ export function CommandCenter({ profile, llm }: CommandCenterProps) {
       </div>
       <div className="stack command">
         {isAuditor && <Callout tone="info">Auditors can review runs and the audit log, but cannot submit goals.</Callout>}
+        {llm?.drive_notice && <Callout tone="warn">{llm.drive_notice}</Callout>}
         {llm && !llm.configured && (
           <Callout tone="warn">
             <b>The AI model is not ready.</b>

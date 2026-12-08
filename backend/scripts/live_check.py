@@ -24,10 +24,12 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from agentos.credentials import get_secret, load_dev_env  # noqa: E402
+from agentos.audit import AuditLog  # noqa: E402
 from agentos.db import Database  # noqa: E402
 from agentos.governance import Role  # noqa: E402
-from agentos.llm.providers import LlmSettings, planner_factory, reasoner_factory  # noqa: E402
+from agentos.llm.providers import LlmSettings, interpreter_factory, planner_factory, reasoner_factory, replanner_factory  # noqa: E402
 from agentos.orchestration.states import RunStatus  # noqa: E402
+from agentos.orchestration.resources import ResourceLedger  # noqa: E402
 from agentos.services import AppServices  # noqa: E402
 from agentos.tools.files import FileScope  # noqa: E402
 from agentos.tools.setup import build_registry, save_file_scope  # noqa: E402
@@ -46,12 +48,16 @@ def show(text: str, indent: int = 4) -> None:
 def build(folder: Path) -> AppServices:
     db = Database(str(Path(tempfile.mkdtemp(prefix="agentos-live-")) / "live.sqlite3"))
     save_file_scope(db, FileScope(mode="selected_folders", folders=(str(folder),)))
+    resources = ResourceLedger(db, AuditLog(db))
     return AppServices.create(
         db,
-        planner_factory(LlmSettings.from_env, get_secret),
+        planner_factory(LlmSettings.from_env, get_secret, usage=resources.record_usage),
         lambda: LlmSettings.from_env().status(get_secret),
         registry=build_registry(db, get_secret),
-        reasoner_factory=reasoner_factory(LlmSettings.from_env, get_secret),
+        reasoner_factory=reasoner_factory(LlmSettings.from_env, get_secret, usage=resources.record_usage),
+        interpreter_factory=interpreter_factory(LlmSettings.from_env, get_secret, usage=resources.record_usage),
+        replanner_factory=replanner_factory(LlmSettings.from_env, get_secret, usage=resources.record_usage),
+        resources=resources,
         synchronous=True,
     )
 

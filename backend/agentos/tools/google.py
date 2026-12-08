@@ -89,6 +89,8 @@ def _raise_for_status(response: httpx.Response) -> None:
         raise ToolError("forbidden", f"Google refused this ({message or 'permission denied'}).")
     if status == 404:
         raise ToolError("not_found", "Google could not find that email, draft or event.")
+    if status == 409:  # refused before it ran: the same item already exists
+        raise ToolError("conflict", "Google says this already exists.", maybe_sent=False)
     if status == 429:  # refused before it ran
         raise ToolError("transient", f"Google is busy (HTTP {status}). Try again shortly.", transient=True,
                         maybe_sent=False)
@@ -108,8 +110,21 @@ def read_back(check: Callable[[], Any]) -> tuple[dict[str, Any], str]:
 
 # ---- Gmail ----------------------------------------------------------------------------------------------------
 
-def _raw_message(args: GmailComposeArgs) -> str:
+def _message_id(key: str) -> str:
+    """A Message-ID derived from the action's idempotency key, so an earlier send can be found again."""
+    return f"<{key}@agentos.local>"
+
+
+def _event_id(key: str) -> str:
+    """A Calendar event ID derived from the idempotency key (base32hex characters only), so Google itself refuses a
+    second insert of the same approved event."""
+    return f"agentos{key}"
+
+
+def _raw_message(args: GmailComposeArgs, idempotency_key: str | None = None) -> str:
     message = EmailMessage()
+    if idempotency_key:
+        message["Message-ID"] = _message_id(idempotency_key)
     try:
         message["To"] = ", ".join(args.to)
         if args.cc:
@@ -190,8 +205,26 @@ class GmailTools:
                           verification="Found the draft in Gmail." if verified
                           else f"Gmail accepted the draft, but it could not be found{problem}.")
 
+    def recover_send(self, args: GmailComposeArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: find an earlier send of this approved email by its Message-ID. Never sends."""
+        if not context.idempotency_key:
+            return None
+        found = self._api.request("GET", f"{GMAIL}/messages", params={
+            "q": f"rfc822msgid:{_message_id(context.idempotency_key)}", "maxResults": 1}) or {}
+        messages = found.get("messages") or []
+        if not messages:
+            return None
+        message_id = str(messages[0].get("id", ""))
+        check = self._metadata(message_id, "Subject") or {}
+        if "SENT" not in (check.get("labelIds") or []):
+            return None
+        return ToolResult({"message_id": message_id, "thread_id": str(messages[0].get("threadId", ""))},
+                          f"“{args.subject}” had already been sent.",
+                          verification="Found the earlier send in Gmail's Sent folder by its Message-ID.")
+
     def send(self, args: GmailComposeArgs, context: ToolContext) -> ToolResult:
-        sent = self._api.request("POST", f"{GMAIL}/messages/send", json={"raw": _raw_message(args)}) or {}
+        raw = _raw_message(args, context.idempotency_key)
+        sent = self._api.request("POST", f"{GMAIL}/messages/send", json={"raw": raw}) or {}
         message_id = str(sent.get("id", ""))
         check, problem = read_back(lambda: self._metadata(message_id, "Subject"))
         subject = _headers(check.get("payload", {})).get("subject", "")
@@ -278,8 +311,16 @@ class CalendarTools:
         body = {"summary": args.title, "description": args.description,
                 "start": {"dateTime": args.start.isoformat()}, "end": {"dateTime": args.end.isoformat()},
                 "attendees": [{"email": email} for email in args.attendees]}
-        event = self._api.request("POST", f"{CALENDAR}/calendars/primary/events",
-                                  params={"sendUpdates": "all" if args.attendees else "none"}, json=body) or {}
+        if context.idempotency_key:
+            body["id"] = _event_id(context.idempotency_key)  # Google refuses a second insert with this ID (409)
+        try:
+            event = self._api.request("POST", f"{CALENDAR}/calendars/primary/events",
+                                      params={"sendUpdates": "all" if args.attendees else "none"}, json=body) or {}
+        except ToolError as exc:
+            if exc.error_class != "conflict" or "id" not in body:
+                raise
+            # the same approved event already exists: use it instead of creating (and inviting) a second one
+            event = self._api.request("GET", f"{CALENDAR}/calendars/primary/events/{body['id']}") or {}
         event_id = str(event.get("id", ""))
         check, problem = read_back(lambda: self._api.request("GET", f"{CALENDAR}/calendars/primary/events/{event_id}"))
         verified = (bool(event_id) and bool(check) and check.get("status") != "cancelled"
@@ -291,3 +332,21 @@ class CalendarTools:
         return ToolResult(output, f"Created “{args.title}”{invited}.", verified=verified,
                           verification="Found the event in Google Calendar with the same times." if verified
                           else f"Google accepted the event, but it could not be confirmed in Calendar{problem}.")
+
+    def recover_event(self, args: CalendarCreateEventArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: look up the event an earlier attempt would have created, by its deterministic ID."""
+        if not context.idempotency_key:
+            return None
+        event_id = _event_id(context.idempotency_key)
+        try:
+            event = self._api.request("GET", f"{CALENDAR}/calendars/primary/events/{event_id}") or {}
+        except ToolError as exc:
+            if exc.error_class == "not_found":
+                return None
+            raise
+        if not event or event.get("status") == "cancelled":
+            return None
+        output = {"event_id": event_id, "link": str(event.get("htmlLink", "")),
+                  "start": args.start.isoformat(), "end": args.end.isoformat()}
+        return ToolResult(output, f"“{args.title}” had already been created.",
+                          verification="Found the earlier event in Google Calendar by its ID.")

@@ -147,7 +147,29 @@ Use your **own test addresses** and the **#atlas-dev** channel only.
 | T-68 | Audit Logs → **Verify chain**; then pick a finished run | "Chain intact: all N events check out"; the decision tree shows the plan, each step, approvals and how each action was checked |
 | T-69 | Dashboard while T-20 waits for approval | "approvals waiting for you" shows 1 and the request is listed; counts match the Approval Center and the Workspace |
 
+### GitHub (optional)
+
+Setup: github.com → Settings → Developer settings → OAuth Apps → New OAuth App (any homepage and callback URL, for
+example `http://127.0.0.1`) → tick **Enable Device Flow** → copy the **Client ID**. In AgentOS → Settings → Keys save
+it as `GITHUB_CLIENT_ID`, then Integrations → GitHub → **Sign in with GitHub**, open the address shown and enter the
+code. Use a public test repository you own.
+
+| # | Test | Expected |
+|---|---|---|
+| T-70 | *"List the open issues in <you>/<test-repo>"* | `github.list_issues`; the issues match the repository; pull requests are not mixed in |
+| T-71 | *"Create an issue in <you>/<test-repo> titled 'Atlas sync agenda' with the agenda from my notes"* → approve | Waits for approval; after approving, the issue exists on GitHub and the step says "Read issue #N back" |
+
 ## 8. What to report
+
+Additional desktop checks for the 6 December build:
+
+| # | Test | Expected |
+|---|---|---|
+| T-72 | Open Settings & Governance as a fresh Admin | Connected apps shows controls for Google, Slack, Discord and GitHub. A Member can view status but cannot connect or disconnect. |
+| T-73 | After an authentication failure on a Slack read, reconnect, reopen the run and select Retry step | Only the failed read and its skipped branch resume. Completed steps stay completed, and downstream actions wait for fresh approval. The audit includes step.retried. |
+| T-74 | Time a new Admin from first launch through the first completed goal, using the Dashboard setup checklist | Four items reflect backend state. Record the elapsed time and whether it was under five minutes. Dismissing the checklist affects only this profile. |
+| T-75 | Save “meetings in the morning” in Memory and search for “early calls” with the local embedding model available | Hybrid search returns the item only in the owning profile. With the model unavailable, a keyword search still works and shows the search mode. |
+| T-76 | Select a configured cloud model, then save Ollama with a removable models folder. Unplug it, open Command Center, then reconnect it under a different letter. | Command Center identifies the cloud fallback while unplugged. The matching labelled volume and serial restore local planning when reconnected. Physical drive test deferred by request. |
 
 For each failure, note: the test number, the goal text, what you expected, what happened, and a screenshot of the
 Execution Workspace (it shows each step's error). Run IDs are in the Workspace header.
@@ -155,9 +177,8 @@ Execution Workspace (it shows each step's error). Run IDs are in the Workspace h
 ## Known limits in this build
 
 - Calendar free/busy can only see calendars that are shared with you; other attendees show as "could not see".
-- Memory search matches words, not meaning: "morning meetings" finds "meetings in the morning", but not "early
-  calls". Vector (semantic) search is not in this build.
-- GitHub is not connected in this build.
+- Hybrid memory requires the cached MiniLM model. Without that model the app uses keyword search.
+- GitHub access covers public repositories only (scope public_repo).
 - If an approved action (email, invite, post) loses Slack's, Google's or Discord's answer, the step says it "may have
   taken effect": check the app before running the goal again.
 - Slack reads top-level channel messages; thread replies are counted ("replies") but not read. Posts are plain text:

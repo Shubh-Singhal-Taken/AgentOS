@@ -13,9 +13,12 @@ from agentos.credentials import get_secret, load_dev_env
 from agentos.db import Database
 from agentos.governance import Policy
 from agentos.orchestration.approvals import ApprovalService
+from agentos.orchestration.goal import InterpreterFactory
 from agentos.orchestration.executor import ExecutionEngine
 from agentos.memory_store import MemoryStore
 from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanningService, Recall, RecalledMemory
+from agentos.orchestration.replanning import ReplannerFactory
+from agentos.orchestration.resources import BudgetSettings, ResourceLedger
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
 from agentos.profiles import ProfileStore
 from agentos.tools.base import CONNECTOR_LABELS, ToolRegistry
@@ -67,17 +70,26 @@ class AppServices:
     def create(cls, db: Database, generator_factory: GeneratorFactory, llm_status: LlmStatus,
                policy: Policy | None = None, catalog: Catalog | None = None, *, registry: ToolRegistry | None = None,
                reasoner_factory: ReasonerFactory | None = None, approvals: ApprovalService | None = None,
-               connections: Connections | None = None, synchronous: bool = False) -> AppServices:
+               connections: Connections | None = None, synchronous: bool = False,
+               interpreter_factory: InterpreterFactory | None = None,
+               replanner_factory: ReplannerFactory | None = None, resource_settings: BudgetSettings | None = None,
+               resources: ResourceLedger | None = None) -> AppServices:
         audit = AuditLog(db)
         catalog = catalog or default_catalog()
         policy = policy or Policy.default()
         registry = registry or ToolRegistry()  # nothing connected unless the caller provides connectors
+        resources = resources or ResourceLedger(db, audit)
+        resource_settings = resource_settings or BudgetSettings()
         profiles = ProfileStore(db)
         planning = PlanningService(db, audit, catalog, policy, generator_factory,
-                                   unconnected=_unconnected(registry, catalog), recall=_memory_recall(db))
+                                   unconnected=_unconnected(registry, catalog), recall=_memory_recall(db),
+                                   interpreter_factory=interpreter_factory, budgets=resource_settings,
+                                   resources=resources)
         approvals = approvals or ApprovalService(db, audit, expiry_minutes=policy.approval_expiry_minutes)
         engine = ExecutionEngine(db, audit, catalog, policy, registry, approvals, profiles, planning,
-                                 reasoner_factory or _no_reasoner, synchronous=synchronous)
+                                 reasoner_factory or _no_reasoner, synchronous=synchronous,
+                                 replanner_factory=replanner_factory, resources=resources,
+                                 max_active_runs=resource_settings.max_active_runs)
         return cls(db, audit, profiles, catalog, policy, planning, llm_status, registry, approvals, engine,
                    connections)
 
@@ -93,25 +105,37 @@ class AppServices:
         self.engine.policy = policy
         self.approvals.expiry = timedelta(minutes=policy.approval_expiry_minutes)
 
+    def apply_budgets(self, budgets: BudgetSettings) -> None:
+        """Apply defaults to new runs and the global admission cap; existing per-run limits remain unchanged."""
+        self.planning.budgets = budgets
+        self.engine.max_active_runs = budgets.max_active_runs
+        self.engine.admit_queued()
+
     @classmethod
     def default(cls) -> AppServices:
-        from agentos.llm.providers import LlmSettings, planner_factory, reasoner_factory
-        from agentos.settings_store import load_llm_settings, load_policy
+        from agentos.llm.providers import (LlmSettings, interpreter_factory, planner_factory, reasoner_factory,
+                                           replanner_factory)
+        from agentos.settings_store import active_model, active_model_status, load_budgets, load_policy
         from agentos.tools.setup import build_connectors
 
         load_dev_env()
         db = Database.open_default()
+        resources = ResourceLedger(db, AuditLog(db))
+        resource_settings = load_budgets(db)
         registry, connections = build_connectors(db, get_secret)
 
         def read_llm() -> LlmSettings:  # read on every request, so a model or key saved in Settings works without a restart
-            return load_llm_settings(db)
+            return active_model(db, start=True)[0]
 
         return cls.create(
             db,
-            planner_factory(read_llm, get_secret),
-            lambda: read_llm().status(get_secret),
+            planner_factory(read_llm, get_secret, usage=resources.record_usage),
+            lambda: active_model_status(db, get_secret),
             load_policy(db),
             registry=registry,
-            reasoner_factory=reasoner_factory(read_llm, get_secret),
+            reasoner_factory=reasoner_factory(read_llm, get_secret, usage=resources.record_usage),
+            interpreter_factory=interpreter_factory(read_llm, get_secret, usage=resources.record_usage),
+            replanner_factory=replanner_factory(read_llm, get_secret, usage=resources.record_usage),
+            resource_settings=resource_settings, resources=resources,
             connections=connections,
         )

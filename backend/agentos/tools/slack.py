@@ -349,6 +349,21 @@ class SlackTools:
         return ToolResult({"ts": ts, "channel": f"#{name}", "permalink": _permalink(base, ts)},
                           f"Posted a message in #{name}.", verified=verified, verification=verification)
 
+    def recover_post(self, args: SlackPostArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: find an earlier post of exactly this text by the bot since the earlier attempt began."""
+        if not context.attempt_started_at:
+            return None
+        channel_id, name = self._member_channel(args.channel)
+        base = self._permalink_base(channel_id)
+        started = datetime.fromisoformat(context.attempt_started_at.replace("Z", "+00:00"))
+        match = self._find_recent(channel_id, escape_text(args.text), started)
+        if match is None:
+            return None
+        ts = str(match.get("ts", ""))
+        return ToolResult({"ts": ts, "channel": f"#{name}", "permalink": _permalink(base, ts)},
+                          f"The message had already been posted in #{name}.",
+                          verification=f"Found the earlier post in the history of #{name} (ts {ts}).")
+
     def _unconfirmed_post(self, channel_id: str, name: str, text: str, base: str, started: datetime,
                           reason: str) -> ToolResult:
         """Slack's answer to the post was lost. Look for the message instead of reporting a failure that would invite

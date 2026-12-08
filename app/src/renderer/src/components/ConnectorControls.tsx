@@ -233,6 +233,52 @@ function TokenControls<T>({ connector, profileId, onChanged, config }: ControlsP
   )
 }
 
+export function GitHubControls({ connector, profileId, onChanged }: ControlsProps) {
+  const { busy, notice, run } = useAction(onChanged)
+  if (connector.ready) {
+    return (
+      <div className="stack connector-controls">
+        <DisconnectButton
+          label="Remove the GitHub sign-in from this PC?"
+          busy={busy}
+          onConfirm={() =>
+            void run(() => api.disconnectGitHub(profileId), (data) => ({ tone: 'info', text: data.note ?? 'Disconnected.' }))
+          }
+        />
+        <NoticeView notice={notice} />
+      </div>
+    )
+  }
+  return (
+    <div className="stack connector-controls">
+      {connector.user_code ? (
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="small">
+            Open <span className="mono">{connector.verification_uri}</span> in your browser and enter this code:
+          </span>
+          <span className="mono" style={{ fontSize: 22, letterSpacing: '0.08em' }}>
+            {connector.user_code}
+          </span>
+          <span className="small muted">This card updates when you finish. AgentOS asks only for public repositories.</span>
+        </div>
+      ) : (
+        <div className="row">
+          <button
+            className="btn btn-primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => api.connectGitHub(profileId), () => null)}
+          >
+            Sign in with GitHub
+          </button>
+          <span className="small muted">Needs GITHUB_CLIENT_ID in Settings → Keys (an OAuth App with Device Flow on).</span>
+        </div>
+      )}
+      <NoticeView notice={notice} />
+    </div>
+  )
+}
+
 export function SlackControls(props: ControlsProps) {
   return <TokenControls {...props} config={SLACK} />
 }

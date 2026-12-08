@@ -13,11 +13,13 @@ from pydantic import BaseModel, Field
 
 from agentos.governance import Role
 from agentos.orchestration.approvals import ApprovalError, ApprovalView
+from agentos.orchestration.plan import STEP_KEY_PATTERN
 from agentos.orchestration.planner import PlanningError, RunView
 from agentos.profiles import Profile
 from agentos.services import AppServices
 from agentos.tools.base import ToolError
 from agentos.tools.discord import KEY_NAME as DISCORD_KEY
+from agentos.tools.github import KEY_NAME as GITHUB_KEY
 from agentos.tools.google_auth import SCOPE_LABELS
 from agentos.tools.setup import Connections
 from agentos.tools.slack import KEY_NAME as SLACK_KEY
@@ -143,6 +145,8 @@ def llm_status(services: Services) -> JSONResponse:
 def run_data(services: AppServices, run: RunView, include_outputs: bool = True) -> dict[str, Any]:
     data = run.to_dict(include_outputs)
     data["missing_connectors"] = services.engine.missing_connectors(run) if run.status.value == "PLAN_READY" else []
+    if include_outputs:  # W05-B: every real attempt at a side effect (identifiers and statuses only)
+        data["action_attempts"] = services.engine.action_attempts(run.run_id)
     return data
 
 
@@ -198,6 +202,17 @@ def cancel_run(run_id: RunId, services: Services, acting: Acting) -> JSONRespons
     _visible_run(services, acting, run_id)
     try:
         run = services.engine.cancel(acting, run_id)
+    except PlanningError as exc:
+        raise ApiError.from_planning(exc) from exc
+    return ok(run_data(services, run))
+
+
+@router.post("/runs/{run_id}/steps/{step_key}/retry")
+def retry_step(run_id: RunId, step_key: Annotated[str, Path(pattern=STEP_KEY_PATTERN)],
+               services: Services, acting: Acting) -> JSONResponse:
+    _visible_run(services, acting, run_id)
+    try:
+        run = services.engine.retry_step(acting, run_id, step_key)
     except PlanningError as exc:
         raise ApiError.from_planning(exc) from exc
     return ok(run_data(services, run))
@@ -272,6 +287,18 @@ def decide_approval(approval_id: Annotated[str, Path(pattern=RUN_ID_PATTERN)], b
     return ok(approval_data(services, approval, {}))
 
 
+@router.post("/approvals/{approval_id}/request-again")
+def request_again(approval_id: Annotated[str, Path(pattern=RUN_ID_PATTERN)], services: Services,
+                  acting: Acting) -> JSONResponse:
+    """A new request for an expired action with the identical payload. Approving it still needs the native
+    confirmation through the decision channel; this route never approves or runs anything."""
+    try:
+        approval = services.engine.request_again(acting, approval_id)
+    except ApprovalError as exc:
+        raise ApiError.from_approval(exc) from exc
+    return ok(approval_data(services, approval, {}), 201)
+
+
 def connectors_data(services: AppServices, acting: Profile) -> list[dict[str, Any]]:
     """Connector status for everyone; the Google account address and the client file path only for Admins."""
     tools_by_connector: dict[str, list[str]] = {}
@@ -292,6 +319,12 @@ def connectors_data(services: AppServices, acting: Profile) -> list[dict[str, An
             entry |= {"can_connect": True, "scopes": list(SLACK_SCOPE_LABELS.values())}
         if services.connections is not None and state.name == "discord":
             entry |= {"can_connect": True}
+        if services.connections is not None and state.name == "github" and services.connections.github_sign_in:
+            sign_in = services.connections.github_sign_in.status()
+            entry |= {"can_connect": True, "user_code": sign_in["user_code"] if admin else None,
+                      "verification_uri": sign_in["verification_uri"] if admin else None}
+            if sign_in["waiting"] and not admin:
+                entry["detail"] = "Waiting for the Admin to finish signing in."
         data.append(entry)
     return data
 
@@ -420,6 +453,37 @@ def connect_discord(body: DiscordTokenBody, services: Services, acting: Acting) 
         raise ApiError(500, "storage", "Windows Credential Manager could not save the token. Try again.") from exc
     _audit_connector(services, acting, "connector.connected", "discord", bot=bot)
     return ok({"bot": bot, "connectors": connectors_data(services, acting)})
+
+
+@router.post("/connectors/github/connect")
+def connect_github(services: Services, acting: Acting) -> JSONResponse:
+    connections = _connections(services, acting)
+    if connections.github_sign_in is None:
+        raise ApiError(409, "unavailable", "GitHub sign-in is not available in this build.")
+    try:
+        code = connections.github_sign_in.start()
+    except ValueError as exc:
+        raise ApiError(409, "not_configured", str(exc)) from exc
+    except ToolError as exc:
+        raise ApiError(503 if exc.transient else 502, "upstream", exc.message) from exc
+    _audit_connector(services, acting, "connector.sign_in_started", "github")
+    return ok({**code, "connectors": connectors_data(services, acting)}, 202)
+
+
+@router.post("/connectors/github/disconnect")
+def disconnect_github(services: Services, acting: Acting) -> JSONResponse:
+    connections = _connections(services, acting)
+    if connections.github_sign_in is not None:
+        connections.github_sign_in.cancel()
+    try:
+        connections.delete_secret(GITHUB_KEY)
+    except Exception as exc:
+        raise ApiError(500, "storage", "Windows Credential Manager could not remove the GitHub sign-in.") from exc
+    _audit_connector(services, acting, "connector.disconnected", "github")
+    note = (f"{GITHUB_KEY} is still set in backend/.env; remove it there to disconnect fully. To revoke AgentOS "
+            "completely, remove it under GitHub → Settings → Applications.") if connections.read_secret(GITHUB_KEY) \
+        else "Disconnected. To revoke AgentOS on GitHub too, remove it under GitHub → Settings → Applications."
+    return ok({"note": note, "connectors": connectors_data(services, acting)})
 
 
 @router.post("/connectors/discord/disconnect")

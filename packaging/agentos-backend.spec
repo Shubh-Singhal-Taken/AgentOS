@@ -3,7 +3,7 @@
 # Output: packaging/dist/agentos-backend/agentos-backend.exe, copied into the installer by electron-builder.
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
 BACKEND = ROOT / "backend"
@@ -16,11 +16,13 @@ hidden = [
     "langchain_google_genai",
     "langchain_groq",
     "langchain_ollama",
+    "langchain_openai",
     "win32timezone",
 ]
 # Packages that read their own installed metadata at run time.
 metadata = []
 for dist in ("keyring", "langchain-core", "langchain-google-genai", "langchain-groq", "langchain-ollama",
+             "langchain-openai", "fastembed", "onnxruntime", "huggingface-hub", "tokenizers",
              "google-genai", "groq", "ollama", "pydantic", "fastapi", "uvicorn", "httpx", "pypdf", "python-docx"):
     try:
         metadata += copy_metadata(dist)
@@ -30,7 +32,7 @@ for dist in ("keyring", "langchain-core", "langchain-google-genai", "langchain-g
 a = Analysis(
     [str(ROOT / "packaging" / "backend_entry.py")],
     pathex=[str(BACKEND)],
-    binaries=[],
+    binaries=collect_dynamic_libs("sqlite_vec") + collect_dynamic_libs("onnxruntime"),
     datas=metadata,
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "IPython", "pytest", "PyInstaller"],

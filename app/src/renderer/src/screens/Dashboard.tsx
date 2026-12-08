@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react'
 import type { Approval, Connector, Profile, Run } from '../../../shared/api'
 import { navigate } from '../components/Shell'
+import { SetupChecklist } from '../components/SetupChecklist'
 import { RunStatusPill } from '../components/status'
 import { Callout } from '../components/ui'
 import { NoticeView, useAction } from '../components/useAction'
@@ -183,6 +184,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
         <Stat value={open.length} label="runs open (planned or running)" href="#workspace" />
         <Stat value={`${apps.filter((c) => c.ready).length} of ${apps.length}`} label="apps connected" href="#integrations" />
       </div>
+      {profile.role !== 'auditor' && <SetupChecklist key={profile.profile_id} profile={profile} connectors={connectors.data} />}
       <div className="settings-grid">
         <Panel id="dash-approvals" title="Needs your approval" href="#approvals" link="Approval Center">
           <ApprovalLines approvals={pending} />

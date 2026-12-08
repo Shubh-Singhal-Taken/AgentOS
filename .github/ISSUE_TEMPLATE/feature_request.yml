@@ -1,0 +1,32 @@
+name: Feature Request
+description: Propose an enhancement, connector, or workflow improvement for AgentOS
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow gap
+      description: What workflow or limitation does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the expected behavior, risk tier, and approval requirements (if applicable).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Orchestration / Planning
+        - Governance / Approvals / Audit
+        - Connector (Google / Slack / Discord / GitHub / Files / Web)
+        - Memory & Adaptation
+        - Desktop UI / Packaging
+        - Documentation / DX
+    validations:
+      required: true

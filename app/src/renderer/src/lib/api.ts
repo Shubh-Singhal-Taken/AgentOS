@@ -45,6 +45,8 @@ export const api = {
   listRuns: (profileId: string, limit = 20) => call<Run[]>('GET', `/api/runs?limit=${limit}`, undefined, profileId),
   getRun: (profileId: string, runId: string) => call<Run>('GET', `/api/runs/${runId}`, undefined, profileId),
   startRun: (profileId: string, runId: string) => call<Run>('POST', `/api/runs/${runId}/start`, undefined, profileId),
+  retryStep: (profileId: string, runId: string, key: string) =>
+    call<Run>('POST', `/api/runs/${runId}/steps/${key}/retry`, undefined, profileId),
   cancelRun: (profileId: string, runId: string) => call<Run>('POST', `/api/runs/${runId}/cancel`, undefined, profileId),
   listApprovals: (profileId: string, status?: ApprovalStatus) =>
     call<Approval[]>('GET', status ? `/api/approvals?status=${status}` : '/api/approvals', undefined, profileId),
@@ -63,6 +65,15 @@ export const api = {
     ),
   disconnectSlack: (profileId: string) =>
     call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/slack/disconnect', undefined, profileId),
+  connectGitHub: (profileId: string) =>
+    call<{ user_code: string; verification_uri: string; connectors: Connector[] }>(
+      'POST',
+      '/api/connectors/github/connect',
+      undefined,
+      profileId
+    ),
+  disconnectGitHub: (profileId: string) =>
+    call<{ note: string | null; connectors: Connector[] }>('POST', '/api/connectors/github/disconnect', undefined, profileId),
   connectDiscord: (profileId: string, token: string) =>
     call<{ bot: string; connectors: Connector[] }>('POST', '/api/connectors/discord/token', { token }, profileId),
   disconnectDiscord: (profileId: string) =>
@@ -86,7 +97,7 @@ export const api = {
     if (type) params.set('type', type)
     if (query.trim()) params.set('q', query.trim())
     const search = params.toString()
-    return call<{ items: MemoryItem[]; types: MemoryType[] }>(
+    return call<{ items: MemoryItem[]; types: MemoryType[]; search_mode: 'keyword' | 'hybrid' | null }>(
       'GET',
       search ? `/api/memory?${search}` : '/api/memory',
       undefined,
@@ -100,7 +111,7 @@ export const api = {
   deleteMemory: (profileId: string, itemId: string) =>
     call<{ deleted: string }>('DELETE', `/api/memory/${itemId}`, undefined, profileId),
   settings: (profileId: string) => call<SettingsData>('GET', '/api/settings', undefined, profileId),
-  saveLlm: (profileId: string, body: { provider: string; model: string; base_url: string }) =>
+  saveLlm: (profileId: string, body: { provider: string; model: string; base_url: string; models_folder?: string }) =>
     call<SettingsChange>('POST', '/api/settings/llm', body, profileId),
   resetLlm: (profileId: string) => call<SettingsChange>('POST', '/api/settings/llm/reset', undefined, profileId),
   saveKey: (profileId: string, name: string, value: string) =>
@@ -119,7 +130,10 @@ export const api = {
   setRole: (profileId: string, targetId: string, role: Role) =>
     call<Profile[]>('POST', `/api/profiles/${targetId}/role`, { role }, profileId),
   decide: (request: DecisionRequest): Promise<ApiResult<Approval>> => window.agentos.decide(request),
-  notify: (title: string, body: string): Promise<void> => window.agentos.notify({ title, body })
+  /** With an approval ID, clicking the notification opens that request in the Approval Center. */
+  notify: (title: string, body: string, approvalId?: string): Promise<void> =>
+    window.agentos.notify(approvalId ? { title, body, approvalId } : { title, body }),
+  onOpenApproval: (listener: (approvalId: string) => void): (() => void) => window.agentos.onOpenApproval(listener)
 }
 
 export const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set([

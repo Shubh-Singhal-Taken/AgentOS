@@ -175,6 +175,9 @@ export interface Connector {
   scopes?: string[]
   account?: string | null
   client_path?: string | null
+  /** GitHub only, while a device sign-in waits: the code to enter and where to enter it. */
+  user_code?: string | null
+  verification_uri?: string | null
 }
 
 export interface ToolInfo {
@@ -256,6 +259,7 @@ export interface PolicyTool {
 export interface SettingsData {
   can_edit: boolean
   llm: LlmStatus & {
+    models_folder: string
     /** The endpoint in use (OpenAI-compatible only); never contains a key. */
     base_url: string
     saved: { provider: string; model: string; base_url: string } | null
@@ -263,6 +267,8 @@ export interface SettingsData {
   }
   keys: KeyStatus[]
   file_scope: { mode: FileScopeMode; folders: string[] }
+  file_scope_chosen: boolean
+  has_started_run: boolean
   policy: {
     approval_expiry_minutes: number
     min_expiry_minutes: number
@@ -279,9 +285,12 @@ export interface SettingsChange {
 export interface NotifyRequest {
   title: string
   body: string
+  /** The approval request this notification is about. Clicking the notification opens it in the Approval Center. */
+  approvalId?: string
 }
 
 export interface LlmStatus {
+  drive_notice?: string | null
   provider: string
   label: string
   model: string
@@ -301,4 +310,7 @@ export interface AgentOsBridge {
   decide: (request: DecisionRequest) => Promise<ApiResult<Approval>>
   /** A Windows notification (for example, a new approval request). */
   notify: (request: NotifyRequest) => Promise<void>
+  /** Calls `listener` with an approval ID when a person clicks an approval notification in Windows. Returns a function
+   * that stops listening. */
+  onOpenApproval: (listener: (approvalId: string) => void) => () => void
 }

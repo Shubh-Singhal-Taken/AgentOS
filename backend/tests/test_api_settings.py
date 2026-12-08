@@ -80,6 +80,13 @@ def test_everyone_can_look_but_only_an_admin_can_change_settings(app: App) -> No
     assert refused.status_code == 403
 
 
+def test_checklist_counts_an_explicit_choice_even_when_it_matches_the_default(app: App) -> None:
+    assert app.settings()["file_scope_chosen"] is False
+    assert app.settings()["has_started_run"] is False
+    response = app.post("/api/settings/file-scope", {"mode": "user_folders", "folders": []})
+    assert response.json()["data"]["settings"]["file_scope_chosen"] is True
+
+
 def test_a_key_is_stored_in_the_vault_and_never_returned_or_audited(app: App) -> None:
     response = app.post("/api/settings/keys/TAVILY_API_KEY", {"value": SYNTHETIC_KEY})
 

@@ -69,7 +69,7 @@ AgentOS/
 │   └── src/renderer/        9 screens + shared components (from the prototype's design tokens)
 ├── backend/                 Python (uv project)
 │   ├── agentos/
-│   │   ├── api/             REST + Server-Sent Events, role checks
+│   │   ├── api/             REST polling, role checks
 │   │   ├── orchestration/   supervisor graph, plan schema, worker agents
 │   │   ├── tools/           registry, executor, verifiers
 │   │   ├── connectors/      google/, discord/, github/, files/, web/  (microsoft/ = stretch)

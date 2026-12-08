@@ -8,6 +8,7 @@ import { KeysSection, ModelSection } from '../components/SettingsSections'
 import { Callout } from '../components/ui'
 import { api } from '../lib/api'
 import { usePolled } from '../lib/usePolled'
+import { ConnectedApps } from './Integrations'
 
 interface SettingsProps {
   profile: Profile
@@ -47,6 +48,7 @@ export function Settings({ profile, profiles, onAppChanged }: SettingsProps) {
           {settings.error}
         </Callout>
       )}
+      <ConnectedApps key={profile.profile_id} profile={profile} />
       {settings.loading && !data && (
         <div className="panel" aria-busy="true">
           <div className="panel-body">

@@ -45,9 +45,9 @@ def list_memory(services: Services, acting: Acting,
                 limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = 200) -> JSONResponse:
     store = MemoryStore(services.db)
     kind = type if type in MEMORY_TYPES else None
-    items = (store.search(acting.profile_id, q, memory_type=kind, limit=limit) if q and q.strip()
-             else store.list(acting.profile_id, memory_type=kind, limit=limit))
-    return ok({"items": [i.to_dict() for i in items], "types": list(MEMORY_TYPES)})
+    items, mode = (store.search_with_mode(acting.profile_id, q, memory_type=kind, limit=limit) if q and q.strip()
+                   else (store.list(acting.profile_id, memory_type=kind, limit=limit), None))
+    return ok({"items": [i.to_dict() for i in items], "types": list(MEMORY_TYPES), "search_mode": mode})
 
 
 @memory_router.post("/memory")

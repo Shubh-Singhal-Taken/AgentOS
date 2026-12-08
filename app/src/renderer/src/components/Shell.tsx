@@ -1,6 +1,8 @@
-/** App shell: top bar (connection and AI model status), left navigation for the nine screens, profile switcher. */
-import { useEffect, useState, type ReactNode } from 'react'
+/** App shell: top bar (connection and AI model status), left navigation for the nine screens, profile switcher, and the
+ * global command bar. */
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { LlmStatus, Profile } from '../../../shared/api'
+import { CommandBar } from './CommandBar'
 import { Icon, type IconName } from './ui'
 
 export type RouteId =
@@ -14,7 +16,13 @@ export type RouteId =
   | 'audit'
   | 'settings'
 
-export const NAV: ReadonlyArray<{ id: RouteId; label: string; icon: IconName }> = [
+export interface NavItem {
+  id: RouteId
+  label: string
+  icon: IconName
+}
+
+export const NAV: ReadonlyArray<NavItem> = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'command', label: 'Command Center', icon: 'command' },
   { id: 'workspace', label: 'Execution Workspace', icon: 'runs' },
@@ -79,15 +87,68 @@ interface ShellProps {
 
 export function Shell({ route, version, llm, profile, profiles, pendingApprovals, onSwitchProfile, children }: ShellProps) {
   const llmLabel = llm ? (llm.configured ? `${llm.label} · ${llm.model}` : 'AI model not set up') : 'Checking AI model…'
+  const [commandOpen, setCommandOpen] = useState(false)
+  const mainRef = useRef<HTMLElement>(null)
+  const commandBarOpenedFrom = useRef<HTMLElement | null>(null)
+
+  /** Remembers the control that has keyboard focus, so that closing the bar can put it back. This has to happen before
+   * React renders: the rest of the page becomes inert while the bar is open, which may blur that control. */
+  const openCommandBar = useCallback((): void => {
+    const active = document.activeElement
+    commandBarOpenedFrom.current = active instanceof HTMLElement && active !== document.body ? active : null
+    setCommandOpen(true)
+  }, [])
+  const closeCommandBar = useCallback((): void => setCommandOpen(false), [])
+
+  // Ctrl+K / Cmd+K is the one shortcut that also works inside a text field: opening the command bar is meant to.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.repeat || event.altKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return
+      event.preventDefault()
+      if (commandOpen) setCommandOpen(false)
+      else openCommandBar()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [commandOpen, openCommandBar])
+
+  /** Choosing a destination closes the command bar and navigates. Unlike a plain close, focus does not return to the
+   * invoking control: it moves to the destination screen (the bar's cleanup falls back to <main> when the remembered
+   * control has been cleared). */
+  function go(route: RouteId, param?: string): void {
+    const target = `#${param ? `${route}/${param}` : route}`
+    commandBarOpenedFrom.current = null
+    setCommandOpen(false)
+    if (window.location.hash !== target) navigate(route, param)
+    window.setTimeout(() => {
+      const active = document.activeElement
+      if (!active || active === document.body) mainRef.current?.focus()
+    }, 0)
+  }
+
   return (
     <div className="app">
-      <header className="topbar">
+      <header className="topbar" inert={commandOpen}>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
             A
           </span>
           AgentOS
         </div>
+        <button
+          className="command-bar-trigger"
+          type="button"
+          title="Command bar (Ctrl+K)"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+k Meta+k"
+          onClick={openCommandBar}
+        >
+          <Icon name="command" />
+          Jump to…
+          <span className="kbd" aria-hidden="true">
+            Ctrl K
+          </span>
+        </button>
         <div className="topbar-right">
           <span className={`pill ${llm && !llm.configured ? 'st-awaiting' : 'st-pending'}`} title="AI model used for planning">
             <Icon name={llm && !llm.configured ? 'warn' : 'bolt'} />
@@ -99,7 +160,7 @@ export function Shell({ route, version, llm, profile, profiles, pendingApprovals
           </span>
         </div>
       </header>
-      <nav className="rail" aria-label="Main">
+      <nav className="rail" aria-label="Main" inert={commandOpen}>
         {NAV.map((item) => (
           <a key={item.id} className="nav-item" href={`#${item.id}`} aria-current={item.id === route ? 'page' : undefined}>
             <Icon name={item.icon} />
@@ -135,9 +196,19 @@ export function Shell({ route, version, llm, profile, profiles, pendingApprovals
           )}
         </div>
       </nav>
-      <main className="main" id="main">
+      <main className="main" id="main" tabIndex={-1} ref={mainRef} inert={commandOpen}>
         <div className="canvas">{children}</div>
       </main>
+      <CommandBar
+        open={commandOpen}
+        onClose={closeCommandBar}
+        screens={NAV}
+        onNavigate={go}
+        profile={profile}
+        llm={llm}
+        openedFrom={commandBarOpenedFrom}
+        fallbackFocus={mainRef}
+      />
     </div>
   )
 }

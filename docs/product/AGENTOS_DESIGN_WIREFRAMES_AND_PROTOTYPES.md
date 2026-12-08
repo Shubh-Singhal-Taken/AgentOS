@@ -6,7 +6,7 @@
 | Version | 1.0 · 2026-11-30 · Approved baseline |
 | Related | `AGENTOS_PRD.md` (FR-UI-*, NFR-A11Y-*), `AGENTOS_USER_PERSONAS_AND_JOURNEYS.md` (J-01…J-07, CF-01…CF-12), `AGENTOS_REQUIREMENTS_TRACEABILITY.md` |
 | Prototype | `docs/product/prototype/index.html`: a clickable HTML prototype with **sample data only** (see §15) |
-| Implementation status | **No application UI exists.** The wireframes and the prototype are design artifacts. The prototype simulates agent activity with scripted sample data and carries a permanent banner saying so. It is not product functionality and must never be presented as such |
+| Implementation status | Nine desktop screens use the local backend. The HTML prototype remains a scripted design reference. [Desktop screen smoke test](../../app/src/main/smoke.ts) |
 
 ## 1. Design Overview
 
@@ -812,8 +812,8 @@ Tables scroll horizontally inside their own container and never the page. Graph 
 | Tokens | §8 table → `src/renderer/styles/tokens.css` (proposed path). `prototype/styles.css` contains the same values as CSS custom properties |
 | Components | §11 → React components: `GoalComposer`, `InterpretationSummary`, `ClarificationCard`, `StepCard`, `AgentChip`, `RiskBadge`, `StatusPill`, `ApprovalCard`, `TimelineEvent`, `DagNode`, `MemoryItemCard`, `IntegrationCard`, `AuditRow`, `ChainStatus`, `PolicyRuleRow`, `EmptyState`, `LoadingSkeleton`, `ErrorPanel`, `Toast`, `ConfirmDialog`, `InspectorDrawer` |
 | Graph | SCR-04 is built with `@xyflow/react` (MIT): node = DagNode, edges from `depends_on` |
-| Data per screen | Screen → proposed API (PRD Appendix B): SCR-01 `/api/runs?active`, `/api/approvals?status=pending`, `/api/recommendations`, `/api/integrations` · SCR-02 `POST /api/runs`, `/clarifications`, `/start` · SCR-03/04 `GET /api/runs/{id}` + SSE `/events` · SCR-05 `/api/integrations`, `/api/tools` · SCR-06 `/api/memory` · SCR-07 `/api/approvals`, `/decision` · SCR-08 `/api/audit`, `/api/audit/verify` · SCR-09 `/api/policy`, `/api/profiles` |
-| Live events | SSE event names mirror the audit event types (PRD §23.2) |
+| Data per screen | Screen → proposed API (PRD Appendix B): SCR-01 `/api/runs?active`, `/api/approvals?status=pending`, `/api/recommendations`, `/api/connectors` · SCR-02 `POST /api/runs`, `/clarifications`, `/start` · SCR-03/04 `GET /api/runs/{id}` (polling) · SCR-05 `/api/connectors`, `/api/tools` · SCR-06 `/api/memory` · SCR-07 `/api/approvals`, `/decision` · SCR-08 `/api/audit`, `/api/audit/verify` · SCR-09 `/api/policy`, `/api/profiles` |
+| Live events | Active run views poll the backend every 750 ms |
 | Copy | All UI copy in §13 and §19–§22 is the starting copy deck |
 | Acceptance | Each screen satisfies its FR-UI requirement (PRD §12.12) and the §18 checklist |
 | Traceability | Screen ↔ requirement ↔ journey in `AGENTOS_REQUIREMENTS_TRACEABILITY.md` |

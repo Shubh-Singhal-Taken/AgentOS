@@ -201,7 +201,7 @@ export function Memory({ profile }: { profile: Profile }) {
         <div>
           <h1 className="screen-title">Memory</h1>
           <p className="screen-sub" style={{ margin: 0 }}>
-            What AgentOS remembers for {profile.display_name}. Each goal recalls the items that share its words. Only
+            What AgentOS remembers for {profile.display_name}. Planning recalls relevant items. Only
             this profile sees them.
           </p>
         </div>
@@ -216,7 +216,7 @@ export function Memory({ profile }: { profile: Profile }) {
           className="input"
           style={{ flex: 1, minWidth: 200 }}
           aria-label="Search remembered items"
-          placeholder="Search by words, for example: Alex morning"
+          placeholder="Search memories"
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
@@ -259,6 +259,9 @@ export function Memory({ profile }: { profile: Profile }) {
           {query ? `Nothing remembered matches “${query}”.` : 'Nothing remembered yet. Add a fact above, or end a goal with “and remember …”.'}
         </p>
       )}
+      {memory.data?.search_mode && <p className="small muted">
+        {memory.data.search_mode === 'hybrid' ? 'Matched by meaning and keywords.' : 'Matched by keywords.'}
+      </p>}
       {items.length > 0 && (
         <section className="panel" aria-label="Remembered items">
           <div className="panel-body">

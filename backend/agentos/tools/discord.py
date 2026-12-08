@@ -23,6 +23,8 @@ REQUEST_TIMEOUT_S = 20
 TEXT_CHANNEL_TYPES = frozenset({0, 5})  # text and announcement channels
 SNOWFLAKE = re.compile(r"^\d{17,20}$")
 CHANNEL_CACHE_S = 60
+NONCE_CHARS = 25  # Discord's maximum nonce length
+RECOVERY_SCAN = 50
 
 
 class DiscordClient:
@@ -121,10 +123,25 @@ class DiscordTools:
             note = " The messages came back without text: turn on Message Content Intent for the bot."
         return ToolResult(items, f"Read {len(items)} message(s) from #{name}.{note}")
 
+    def recover_post(self, args: DiscordPostArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: find an earlier post of exactly this text by a bot among the channel's recent messages."""
+        channel_id, name = self._channel(args.channel)
+        recent = self._client.request("GET", f"/channels/{channel_id}/messages", params={"limit": RECOVERY_SCAN}) or []
+        nonce = (context.idempotency_key or "")[:NONCE_CHARS]
+        match = next((m for m in recent if isinstance(m, dict) and (m.get("author") or {}).get("bot")
+                      and (m.get("content") == args.content or (nonce and m.get("nonce") == nonce))), None)
+        if match is None:
+            return None
+        return ToolResult({"message_id": str(match["id"]), "channel": f"#{name}"},
+                          f"The message had already been posted in #{name}.",
+                          verification=f"Found the earlier post in #{name}'s recent messages.")
+
     def post_message(self, args: DiscordPostArgs, context: ToolContext) -> ToolResult:
         channel_id, name = self._channel(args.channel)
-        posted = self._client.request("POST", f"/channels/{channel_id}/messages",
-                                      json={"content": args.content, "allowed_mentions": {"parse": []}})
+        body: dict[str, Any] = {"content": args.content, "allowed_mentions": {"parse": []}}
+        if context.idempotency_key:  # Discord returns the existing message instead of posting the same nonce twice
+            body |= {"nonce": context.idempotency_key[:NONCE_CHARS], "enforce_nonce": True}
+        posted = self._client.request("POST", f"/channels/{channel_id}/messages", json=body)
         message_id = str(posted["id"])
         try:  # the post already happened: a failing check must not look like a failed post (no duplicate retries)
             check, problem = self._client.request("GET", f"/channels/{channel_id}/messages/{message_id}") or {}, ""

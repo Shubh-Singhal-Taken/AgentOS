@@ -15,10 +15,10 @@ class MemoryTools:
         self._store = MemoryStore(db)
 
     def search(self, args: MemorySearchArgs, context: ToolContext) -> ToolResult:
-        found = self._store.search(context.profile_id, args.query, memory_type=args.type, limit=args.limit)
+        found, mode = self._store.search_with_mode(context.profile_id, args.query, memory_type=args.type, limit=args.limit)
         items = [{"item_id": i.item_id, "type": i.type, "content": i.content, "source": i.source,
                   "updated_at": i.updated_at} for i in found]
-        return ToolResult(items, f"Found {len(items)} remembered item(s) for “{args.query}”.")
+        return ToolResult(items, f"Found {len(items)} remembered item(s) using {mode} search.")
 
     def save(self, args: MemorySaveArgs, context: ToolContext) -> ToolResult:
         content = args.content.strip()

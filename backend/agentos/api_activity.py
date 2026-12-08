@@ -1,13 +1,13 @@
 """Adaptation routes: rate a finished run, read that rating back, and list goals worth suggesting again."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Path
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from agentos.adaptation import MAX_NOTE, record_feedback, recommendations, run_feedback
+from agentos.adaptation import MAX_NOTE, dismiss, record_feedback, recommendations, run_feedback, snooze
 from agentos.api import Acting, ApiError, RunId, Services, _visible_run, ok
 from agentos.orchestration.states import TERMINAL
 
@@ -40,4 +40,27 @@ def get_rating(run_id: RunId, services: Services, acting: Acting) -> JSONRespons
 
 @activity_router.get("/recommendations")
 def list_recommendations(services: Services, acting: Acting) -> JSONResponse:
+    return ok(recommendations(services.db, acting.profile_id))
+
+
+class SnoozeBody(BaseModel):
+    days: int = Field(default=7, ge=1, le=30)
+
+
+GoalKey = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
+
+
+@activity_router.post("/recommendations/{goal_key}/dismiss")
+def dismiss_recommendation(goal_key: GoalKey, services: Services, acting: Acting) -> JSONResponse:
+    dismiss(services.db, acting.profile_id, goal_key)  # own profile only: keyed by the caller's profile ID
+    services.audit.append("recommendation.dismissed", actor=f"profile:{acting.profile_id}",
+                          profile_id=acting.profile_id, payload={"goal_key": goal_key})
+    return ok(recommendations(services.db, acting.profile_id))
+
+
+@activity_router.post("/recommendations/{goal_key}/snooze")
+def snooze_recommendation(goal_key: GoalKey, body: SnoozeBody, services: Services, acting: Acting) -> JSONResponse:
+    until = snooze(services.db, acting.profile_id, goal_key, body.days)
+    services.audit.append("recommendation.snoozed", actor=f"profile:{acting.profile_id}",
+                          profile_id=acting.profile_id, payload={"goal_key": goal_key, "until": until})
     return ok(recommendations(services.db, acting.profile_id))

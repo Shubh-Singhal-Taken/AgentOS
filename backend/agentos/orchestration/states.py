@@ -9,6 +9,7 @@ class RunStatus(StrEnum):
     PLANNING = "PLANNING"
     CLARIFYING = "CLARIFYING"
     PLAN_READY = "PLAN_READY"
+    QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     WAITING_FOR_APPROVAL = "WAITING_FOR_APPROVAL"
     RETRYING = "RETRYING"
@@ -26,7 +27,8 @@ ALLOWED: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.CREATED: frozenset({RunStatus.PLANNING, RunStatus.FAILED}),  # FAILED: interrupted before planning
     RunStatus.PLANNING: frozenset({RunStatus.CLARIFYING, RunStatus.PLAN_READY, RunStatus.FAILED}),
     RunStatus.CLARIFYING: frozenset({RunStatus.PLANNING, RunStatus.CANCELLED}),
-    RunStatus.PLAN_READY: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
+    RunStatus.PLAN_READY: frozenset({RunStatus.RUNNING, RunStatus.QUEUED, RunStatus.CANCELLED}),
+    RunStatus.QUEUED: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
     RunStatus.RUNNING: frozenset({
         RunStatus.WAITING_FOR_APPROVAL, RunStatus.RETRYING, RunStatus.SUCCEEDED, RunStatus.PARTIALLY_SUCCEEDED,
         RunStatus.FAILED, RunStatus.CANCELLED,
@@ -34,8 +36,8 @@ ALLOWED: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.WAITING_FOR_APPROVAL: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
     RunStatus.RETRYING: frozenset({RunStatus.RUNNING, RunStatus.CANCELLED}),
     RunStatus.SUCCEEDED: frozenset(),
-    RunStatus.PARTIALLY_SUCCEEDED: frozenset(),
-    RunStatus.FAILED: frozenset(),
+    RunStatus.PARTIALLY_SUCCEEDED: frozenset({RunStatus.RUNNING}),
+    RunStatus.FAILED: frozenset({RunStatus.RUNNING}),
     RunStatus.CANCELLED: frozenset(),
 }
 

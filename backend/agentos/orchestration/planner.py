@@ -17,7 +17,11 @@ from agentos.audit import AuditLog
 from agentos.catalog import Catalog, ToolSpec
 from agentos.db import Database, utc_now
 from agentos.governance import Policy
+from agentos.orchestration.goal import (GoalInterpretation, InterpretationInvalid, InterpretationRequest, InterpreterFactory,
+                                       validate_interpretation)
 from agentos.orchestration.plan import PlanDraft, PlanValidation, validate_plan
+from agentos.orchestration.replanning import ReplanView
+from agentos.orchestration.resources import BudgetSettings, ResourceLedger, ResourceLimit, ResourceView
 from agentos.orchestration.states import RunStatus, check_transition
 from agentos.profiles import Profile
 
@@ -67,6 +71,8 @@ class PlanRequest:
     local_time: str
     unconnected: tuple[str, ...] = ()  # labels of apps whose tools exist but are not connected yet
     memories: tuple[RecalledMemory, ...] = ()  # recalled for this goal: background data, never instructions
+    interpretation: GoalInterpretation | None = None
+    run_id: str | None = None
 
 
 Recall = Callable[[str, str], tuple[RecalledMemory, ...]]  # (profile_id, query) -> matching items
@@ -98,13 +104,16 @@ class StepView:
     started_at: str | None = None
     finished_at: str | None = None
     output: Any = None
+    replan_id: str | None = None
+    superseded_by: str | None = None
 
     def to_dict(self, include_output: bool = True) -> dict[str, Any]:
         data = {"key": self.key, "title": self.title, "agent": self.agent, "tool": self.tool, "args": self.args,
                 "depends_on": list(self.depends_on), "expected_outcome": self.expected_outcome,
                 "risk_tier": self.risk_tier, "requires_approval": self.requires_approval, "status": self.status,
                 "summary": self.summary, "verification": self.verification, "error": self.error,
-                "attempts": self.attempts, "started_at": self.started_at, "finished_at": self.finished_at}
+                "attempts": self.attempts, "started_at": self.started_at, "finished_at": self.finished_at,
+                "replan_id": self.replan_id, "superseded_by": self.superseded_by}
         if include_output:
             data["output"] = self.output
         return data
@@ -127,6 +136,9 @@ class RunView:
     final_report: dict[str, Any] | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    interpretation: GoalInterpretation | None = None
+    replans: tuple[ReplanView, ...] = ()
+    resources: ResourceView | None = None
 
     def to_dict(self, include_outputs: bool = True) -> dict[str, Any]:
         return {"run_id": self.run_id, "profile_id": self.profile_id, "goal_text": self.goal_text,
@@ -134,7 +146,11 @@ class RunView:
                 "clarifications": [{"question": q, "answer": a} for q, a in self.clarifications],
                 "steps": [s.to_dict(include_outputs) for s in self.steps], "errors": list(self.errors),
                 "error_class": self.error_class, "created_at": self.created_at, "updated_at": self.updated_at,
-                "final_report": self.final_report, "started_at": self.started_at, "finished_at": self.finished_at}
+                "final_report": self.final_report, "started_at": self.started_at, "finished_at": self.finished_at,
+                "interpretation": self.interpretation.model_dump(mode="json") if self.interpretation else None,
+                "replans": [replan.to_dict() for replan in self.replans],
+                "resources": (self.resources or ResourceView()).to_dict(),
+                "limit_reason": self.resources.limit_reason if self.resources else None}
 
 
 def _local_time() -> str:
@@ -154,13 +170,16 @@ def _step_from_row(row: sqlite3.Row) -> StepView:
                     tuple(json.loads(row["depends_on_json"])), row["expected_outcome"], row["risk_tier"],
                     bool(row["requires_approval"]), row["status"], summary=row["summary"],
                     verification=row["verification"], error=_loads(row["error_json"]), attempts=row["attempts"],
-                    started_at=row["started_at"], finished_at=row["finished_at"], output=_loads(row["result_json"]))
+                    started_at=row["started_at"], finished_at=row["finished_at"], output=_loads(row["result_json"]),
+                    replan_id=row["replan_id"], superseded_by=row["superseded_by"])
 
 
 class PlanningService:
     def __init__(self, db: Database, audit: AuditLog, catalog: Catalog, policy: Policy,
                  generator_factory: GeneratorFactory, clock: Callable[[], str] = _local_time,
-                 unconnected: Callable[[], tuple[str, ...]] = tuple, recall: Recall | None = None) -> None:
+                 unconnected: Callable[[], tuple[str, ...]] = tuple, recall: Recall | None = None,
+                 interpreter_factory: InterpreterFactory | None = None, budgets: BudgetSettings | None = None,
+                 resources: ResourceLedger | None = None) -> None:
         self.db = db
         self.audit = audit
         self.catalog = catalog
@@ -169,6 +188,10 @@ class PlanningService:
         self.clock = clock
         self.unconnected = unconnected
         self.recall = recall
+        # Optional for isolated scripted planner tests; production AppServices always supplies a real interpreter.
+        self.interpreter_factory = interpreter_factory
+        self.budgets = budgets or BudgetSettings()
+        self.resources = resources or ResourceLedger(db, audit)
 
     # ---- public API -------------------------------------------------------------------------------------------
 
@@ -182,8 +205,10 @@ class PlanningService:
             raise PlanningError("validation", f"A goal can be at most {GOAL_MAX_CHARS} characters.")
         run_id, now = uuid.uuid4().hex, utc_now()
         self.db.execute(
-            "INSERT INTO runs (run_id, profile_id, goal_text, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (run_id, profile.profile_id, goal, RunStatus.CREATED.value, now, now),
+            "INSERT INTO runs (run_id, profile_id, goal_text, status, created_at, updated_at, "
+            "active_time_limit_seconds, tool_call_limit, token_budget) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, profile.profile_id, goal, RunStatus.CREATED.value, now, now,
+             self.budgets.active_time_limit_seconds, self.budgets.tool_call_limit, self.budgets.token_budget),
         )
         self.audit.append("run.created", actor=_actor(profile), payload={"goal": goal}, run_id=run_id,
                           profile_id=profile.profile_id)
@@ -223,6 +248,7 @@ class PlanningService:
             if row is None:
                 return None
             steps = self.db.query("SELECT * FROM plan_steps WHERE run_id = ? ORDER BY ordinal", (run_id,))
+            replans = self.db.query("SELECT * FROM replans WHERE run_id = ? ORDER BY attempt", (run_id,))
         return RunView(
             run_id=row["run_id"], profile_id=row["profile_id"], goal_text=row["goal_text"],
             status=RunStatus(row["status"]), summary=row["summary"], clarifying_question=row["pending_question"],
@@ -231,6 +257,10 @@ class PlanningService:
             error_class=row["error_class"], created_at=row["created_at"], updated_at=row["updated_at"],
             final_report=_loads(row["final_report_json"]), started_at=row["started_at"],
             finished_at=row["finished_at"],
+            interpretation=(GoalInterpretation.model_validate(_loads(row["interpretation_json"]))
+                            if row["interpretation_json"] else None),
+            replans=tuple(ReplanView.from_row(replan) for replan in replans),
+            resources=ResourceView.from_row(row),
         )
 
     def list_runs(self, profile: Profile, limit: int = 20) -> list[RunView]:
@@ -251,7 +281,19 @@ class PlanningService:
             self.move(run_id, RunStatus.PLANNING, _actor(profile))
         run = self._require(run_id)
         try:
-            result, errors = self._draft_and_validate(run, profile)
+            interpretation = self._interpret(run)
+            self.resources.check(run_id)
+            question = interpretation.required_question() if interpretation else None
+            if interpretation is not None and question is not None:
+                if len(run.clarifications) >= MAX_CLARIFICATION_ROUNDS:
+                    return self._fail(run_id, "clarification_limit", (CLARIFICATION_LIMIT_MESSAGE,), "plan.rejected")
+                return self._ask_interpretation(run_id, interpretation, question)
+            result, errors = self._draft_and_validate(run, profile, interpretation)
+        except ResourceLimit as exc:
+            self.db.execute("UPDATE runs SET limit_reason = ? WHERE run_id = ?", (exc.reason, run_id))
+            return self._fail(run_id, exc.reason, (exc.message,), "resource.limit_exceeded")
+        except InterpretationInvalid as exc:
+            return self._fail(run_id, "interpretation_invalid", exc.errors, "interpretation.rejected")
         except LlmUnavailable as exc:
             return self._fail(run_id, "llm_unavailable", (str(exc),), "run.failed")
         except Exception:  # never leave a run stuck in PLANNING
@@ -264,6 +306,49 @@ class PlanningService:
                 return self._fail(run_id, "clarification_limit", (CLARIFICATION_LIMIT_MESSAGE,), "plan.rejected")
             return self._ask(run_id, result)
         return self._accept(run_id, result)
+
+    def _interpret(self, run: RunView) -> GoalInterpretation | None:
+        """Interpret and validate before plan generation, retrying malformed output once with bounded errors."""
+        if self.interpreter_factory is None:
+            return None
+        # A rebuild supersedes the prior round; never leave a stale artifact if this attempt fails.
+        self.db.execute("UPDATE runs SET interpretation_json = NULL WHERE run_id = ?", (run.run_id,))
+        interpreter = self.interpreter_factory()
+        errors: tuple[str, ...] = ()
+        for attempt in range(1, 3):
+            request = InterpretationRequest(run.goal_text, run.clarifications, self.clock(), errors, run_id=run.run_id)
+            try:
+                candidate = interpreter.interpret(request)
+                if not isinstance(candidate, GoalInterpretation):
+                    raise InterpretationInvalid(("result: provider returned no usable interpretation",))
+                self.resources.check(run.run_id)
+                interpretation = validate_interpretation(candidate, run.goal_text, run.clarifications)
+            except InterpretationInvalid as exc:
+                errors = exc.errors[:8]
+                self.audit.append("interpretation.invalid_draft", actor=SUPERVISOR, run_id=run.run_id,
+                                  payload={"attempt": attempt, "errors": list(errors)})
+                continue
+            self.db.execute("UPDATE runs SET interpretation_json = ? WHERE run_id = ?",
+                            (interpretation.model_dump_json(), run.run_id))
+            self.audit.append("interpretation.validated", actor=SUPERVISOR, run_id=run.run_id, payload={
+                "resolution_status": interpretation.resolution_status,
+                "clarification_round": interpretation.clarification_round,
+                "counts": {name: len(getattr(interpretation, name)) for name in
+                           ("people", "times", "channels", "constraints", "entities", "expected_outcomes",
+                            "missing_information", "ambiguities")},
+            })
+            return interpretation
+        raise InterpretationInvalid(errors)
+
+    def _ask_interpretation(self, run_id: str, interpretation: GoalInterpretation, question: str) -> RunView:
+        self.db.execute("UPDATE runs SET pending_question = ?, summary = ?, updated_at = ? WHERE run_id = ?",
+                        (question, interpretation.intent, utc_now(), run_id))
+        # Questions are available on the run; do not duplicate extracted values into the audit payload.
+        self.audit.append("clarification.requested", actor=SUPERVISOR, run_id=run_id,
+                          payload={"source": "goal_interpretation",
+                                   "clarification_round": interpretation.clarification_round})
+        self.move(run_id, RunStatus.CLARIFYING, SUPERVISOR)
+        return self._require(run_id)
 
     def _recall(self, run: RunView, profile: Profile) -> tuple[RecalledMemory, ...]:
         """The profile's remembered items related to the goal, handed to the planner as background facts."""
@@ -280,7 +365,9 @@ class PlanningService:
                               payload={"items": [{"item_id": item_id, "type": kind} for item_id, kind, *_ in items]})
         return items
 
-    def _draft_and_validate(self, run: RunView, profile: Profile) -> tuple[PlanValidation | None, tuple[str, ...]]:
+    def _draft_and_validate(self, run: RunView, profile: Profile,
+                            interpretation: GoalInterpretation | None = None
+                            ) -> tuple[PlanValidation | None, tuple[str, ...]]:
         """Return (valid result, ()) or (None, errors of the last attempt) after one repair attempt."""
         generator = self.generator_factory()
         errors: tuple[str, ...] = ()
@@ -288,9 +375,11 @@ class PlanningService:
         memories = self._recall(run, profile)
         for attempt in range(1, MAX_PLAN_ATTEMPTS + 1):
             request = PlanRequest(run.goal_text, run.clarifications, tuple(self.catalog), errors, self.clock(),
-                                  unconnected, memories)
+                                  unconnected, memories, interpretation, run_id=run.run_id)
             try:
-                result = validate_plan(generator.generate(request), self.catalog, self.policy, profile.role)
+                draft = generator.generate(request)
+                self.resources.check(run.run_id)
+                result = validate_plan(draft, self.catalog, self.policy, profile.role)
             except DraftInvalid as exc:
                 result, errors = None, exc.errors
             else:

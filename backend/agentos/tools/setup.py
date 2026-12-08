@@ -16,6 +16,9 @@ from agentos.tools.base import ConnectorState, ToolRegistry
 from agentos.tools.discord import KEY_NAME as DISCORD_KEY
 from agentos.tools.discord import DiscordClient, DiscordTools
 from agentos.tools.files import SCOPE_MODES, FileScope, FileTools
+from agentos.tools.github import CLIENT_ID_KEY as GITHUB_CLIENT_ID_KEY
+from agentos.tools.github import KEY_NAME as GITHUB_KEY
+from agentos.tools.github import DeviceSignIn, GitHubClient, GitHubTools
 from agentos.tools.google import CalendarTools, GmailTools, GoogleApi
 from agentos.tools.google_auth import GoogleAuth
 from agentos.tools.memory import MemoryTools
@@ -43,6 +46,8 @@ class Connections:
     write_secret: SecretWriter
     delete_secret: SecretDeleter
     secret_source: SecretSource = keyring_source
+    github: GitHubClient | None = None
+    github_sign_in: DeviceSignIn | None = None
 
 
 def load_file_scope(db: Database) -> FileScope:
@@ -67,6 +72,8 @@ def _register_local(registry: ToolRegistry, db: Database, read_secret: SecretRea
     files = file_tools or FileTools(lambda: load_file_scope(db))
     for name in ("search", "read", "move", "delete"):
         registry.register(f"files.{name}", getattr(files, name))
+    registry.register_recovery("files.move", files.recover_move)
+    registry.register_recovery("files.delete", files.recover_delete)
     registry.register_connector("files", lambda: ConnectorState(
         "files", True, f"Scope: {load_file_scope(db).mode.replace('_', ' ')}"))
 
@@ -81,7 +88,7 @@ def _register_local(registry: ToolRegistry, db: Database, read_secret: SecretRea
     registry.register("memory.search", memory.search)
     registry.register("memory.save", memory.save)
     registry.register_connector("memory", lambda: ConnectorState(
-        "memory", True, "Keyword search (semantic search arrives in a later build)"))
+        "memory", True, "Profile memory with local semantic search when the embedding model is available."))
 
 
 def _register_google(registry: ToolRegistry, google: GoogleAuth, transport: httpx.BaseTransport | None) -> None:
@@ -91,6 +98,8 @@ def _register_google(registry: ToolRegistry, google: GoogleAuth, transport: http
         registry.register(f"gmail.{name}", getattr(gmail, name))
     registry.register("calendar.freebusy", calendar.freebusy)
     registry.register("calendar.create_event", calendar.create_event)
+    registry.register_recovery("gmail.send", gmail.recover_send)
+    registry.register_recovery("calendar.create_event", calendar.recover_event)
     registry.register_connector("google", google.state)
 
 
@@ -110,6 +119,7 @@ def _register_slack(registry: ToolRegistry, slack: SlackClient, db: Database) ->
     registry.register("slack.list_channels", tools.list_channels)
     registry.register("slack.read_channel_history", tools.read_channel_history)
     registry.register("slack.post_message", tools.post_message)
+    registry.register_recovery("slack.post_message", tools.recover_post)
     registry.register_connector("slack", lambda: _slack_state(slack, db))
 
 
@@ -117,9 +127,32 @@ def _register_discord(registry: ToolRegistry, discord: DiscordClient) -> None:
     tools = DiscordTools(discord)
     registry.register("discord.read_channel", tools.read_channel)
     registry.register("discord.post_message", tools.post_message)
+    registry.register_recovery("discord.post_message", tools.recover_post)
     registry.register_connector("discord", lambda: ConnectorState(
         "discord", discord.ready(),
         "Bot token set" if discord.ready() else "Add the bot token (Developer Portal → Bot) to connect"))
+
+
+def _github_state(github: GitHubClient, sign_in: DeviceSignIn) -> ConnectorState:
+    if github.ready():
+        return ConnectorState("github", True, "Signed in (public repositories)")
+    status = sign_in.status()
+    if status["waiting"]:
+        return ConnectorState("github", False, "Waiting for GitHub device sign-in.")
+    if status["error"]:
+        return ConnectorState("github", False, f"Sign-in did not finish: {status['error']}")
+    if not sign_in.configured():
+        return ConnectorState("github", False, f"Add {GITHUB_CLIENT_ID_KEY} in Settings → Keys, then sign in")
+    return ConnectorState("github", False, "Sign in to GitHub to connect")
+
+
+def _register_github(registry: ToolRegistry, github: GitHubClient, sign_in: DeviceSignIn) -> None:
+    tools = GitHubTools(github)
+    registry.register("github.list_issues", tools.list_issues)
+    registry.register("github.list_pull_requests", tools.list_pull_requests)
+    registry.register("github.create_issue", tools.create_issue)
+    registry.register_recovery("github.create_issue", tools.recover_issue)
+    registry.register_connector("github", lambda: _github_state(github, sign_in))
 
 
 def build_connectors(db: Database, read_secret: SecretReader, write_secret: SecretWriter = keyring_set,
@@ -127,7 +160,8 @@ def build_connectors(db: Database, read_secret: SecretReader, write_secret: Secr
                      web_client: TavilyClient | None = None, google_auth: GoogleAuth | None = None,
                      discord_client: DiscordClient | None = None, slack_client: SlackClient | None = None,
                      google_transport: httpx.BaseTransport | None = None,
-                     secret_source: SecretSource = keyring_source) -> tuple[ToolRegistry, Connections]:
+                     secret_source: SecretSource = keyring_source, github_client: GitHubClient | None = None,
+                     github_sign_in: DeviceSignIn | None = None) -> tuple[ToolRegistry, Connections]:
     registry = ToolRegistry()
     _register_local(registry, db, read_secret, file_tools, web_client)
     google = google_auth or GoogleAuth(db, read_secret, write_secret, delete_secret)
@@ -136,8 +170,13 @@ def build_connectors(db: Database, read_secret: SecretReader, write_secret: Secr
     _register_slack(registry, slack, db)
     discord = discord_client or DiscordClient(lambda: read_secret(DISCORD_KEY))
     _register_discord(registry, discord)
+    github = github_client or GitHubClient(lambda: read_secret(GITHUB_KEY))
+    sign_in = github_sign_in or DeviceSignIn(lambda: read_secret(GITHUB_CLIENT_ID_KEY),
+                                             lambda token: write_secret(GITHUB_KEY, token))
+    _register_github(registry, github, sign_in)
     return registry, Connections(google=google, slack=slack, discord=discord, read_secret=read_secret,
-                                 write_secret=write_secret, delete_secret=delete_secret, secret_source=secret_source)
+                                 write_secret=write_secret, delete_secret=delete_secret, secret_source=secret_source,
+                                 github=github, github_sign_in=sign_in)
 
 
 def build_registry(db: Database, read_secret: SecretReader, file_tools: FileTools | None = None,

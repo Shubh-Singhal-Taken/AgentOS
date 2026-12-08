@@ -16,6 +16,9 @@ from agentos.catalog import Catalog
 from agentos.db import Database, utc_now
 from agentos.governance import DEFAULT_APPROVAL_EXPIRY_MINUTES, TIER_RANK, Policy, RiskTier
 from agentos.llm.providers import DEFAULT_MODELS, PROVIDERS, LlmSettings
+from agentos.ollama_drive import SERVER, describe, select_model
+from agentos.orchestration.planner import LlmUnavailable
+from agentos.orchestration.resources import BudgetSettings
 
 POLICY_KEY = "governance.policy"
 LLM_KEY = "llm.settings"
@@ -127,8 +130,41 @@ def validated_llm(provider: str, model: str, base_url: str) -> dict[str, str]:
     return {"provider": provider, "model": model, "base_url": url}
 
 
-def save_llm(db: Database, value: Mapping[str, str]) -> None:
-    _write(db, LLM_KEY, value)
+def model_drive(db: Database) -> dict[str, Any] | None:
+    return _read(db, "ollama.drive")
+
+
+def active_model(db: Database, *, start: bool = False) -> tuple[LlmSettings, str | None]:
+    preferred = load_llm_settings(db)
+    if preferred.provider != "ollama":
+        return preferred, None
+    fallback = _read(db, "ollama.fallback")
+    cloud = LlmSettings(**fallback) if fallback else None
+    return select_model(preferred, model_drive(db), cloud, serve=SERVER.serve if start else None)
+
+
+def active_model_status(db: Database, read_secret) -> dict[str, Any]:
+    try:
+        model, notice = active_model(db)
+    except LlmUnavailable as exc:
+        return {**load_llm_settings(db).status(read_secret), "configured": False, "problem": str(exc)}
+    return {**model.status(read_secret), "drive_notice": notice}
+
+
+def save_llm(db: Database, value: Mapping[str, str], folder: str | None = None) -> None:
+    with db.transaction():
+        old = load_llm_settings(db)
+        if value["provider"] == "ollama" and folder:
+            existing = model_drive(db)
+            if existing is None or existing.get("path") != folder:
+                _write(db, "ollama.drive", describe(folder))
+            if not old.is_local:
+                _write(db, "ollama.fallback", {"provider": old.provider, "model": old.model,
+                                              "base_url": old.base_url, "ollama_base_url": old.ollama_base_url,
+                                              "structured_override": old.structured_override})
+        else:
+            db.execute("DELETE FROM settings WHERE key IN ('ollama.drive','ollama.fallback')")
+        _write(db, LLM_KEY, value)
 
 
 def stored_llm(db: Database) -> dict[str, str] | None:
@@ -142,4 +178,32 @@ def stored_llm(db: Database) -> dict[str, str] | None:
 
 def forget_llm(db: Database) -> None:
     """Go back to the model from backend/.env."""
-    db.execute("DELETE FROM settings WHERE key = ?", (LLM_KEY,))
+    db.execute("DELETE FROM settings WHERE key IN (?, 'ollama.drive', 'ollama.fallback')", (LLM_KEY,))
+
+
+RESOURCE_KEY = "execution.budgets"
+
+
+def load_budgets(db: Database) -> BudgetSettings:
+    value = _read(db, RESOURCE_KEY) or {}
+    try:
+        return BudgetSettings(
+            value.get("active_time_limit_seconds", 600), value.get("tool_call_limit", 30),
+            value.get("token_budget", 100_000), value.get("max_active_runs", 3),
+        ).validated()
+    except ValueError:
+        return BudgetSettings()
+
+
+def validated_budgets(active_seconds: int, tool_calls: int, token_budget: int | None,
+                      max_active_runs: int) -> BudgetSettings:
+    budgets = BudgetSettings(active_seconds, tool_calls, token_budget, max_active_runs).validated()
+    if active_seconds > 86_400 or tool_calls > 10_000 or max_active_runs > 32:
+        raise ValueError("Execution limits are above the supported maximum.")
+    if token_budget is not None and token_budget > 1_000_000_000:
+        raise ValueError("The token budget is above the supported maximum.")
+    return budgets
+
+
+def save_budgets(db: Database, budgets: BudgetSettings) -> None:
+    _write(db, RESOURCE_KEY, budgets.to_dict())

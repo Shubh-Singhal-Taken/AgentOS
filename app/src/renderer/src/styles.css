@@ -569,6 +569,153 @@ tr.hi td:first-child {
 .privacy {
   margin: 0;
 }
+
+/* ---------- Command bar ---------- */
+.command-bar-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+.command-bar-trigger:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.command-bar-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+.command-bar-trigger .kbd {
+  border-color: var(--border);
+  color: var(--fg-muted);
+}
+.command-bar-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 96px 24px 24px;
+}
+.command-bar-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--fg) 32%, transparent);
+}
+.command-bar {
+  position: relative;
+  width: min(680px, 100%);
+  max-height: calc(100vh - 160px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.command-bar-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.command-bar-field:focus-within {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.command-bar-field > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 9px;
+  color: var(--fg-muted);
+}
+.command-bar-field textarea {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  resize: none;
+  padding: 8px 0;
+  min-height: 34px;
+  line-height: 18px;
+}
+.command-bar-field .btn {
+  flex: none;
+  margin-top: 1px;
+}
+.command-bar-body {
+  padding: 10px 14px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.command-bar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.command-bar-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.command-bar-item:hover,
+.command-bar-item.is-active {
+  background: var(--surface-2);
+}
+.command-bar-item svg {
+  width: 16px;
+  height: 16px;
+  color: var(--fg-muted);
+}
+.command-bar-item .kbd {
+  margin-left: auto;
+  border-color: var(--border);
+  color: var(--fg-muted);
+}
+.command-bar-note,
+.command-bar-status {
+  margin: 0;
+}
+.command-bar-status {
+  color: var(--fg-muted);
+}
+.command-bar-hint {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  text-align: center;
+}
+.command-bar-hint .kbd {
+  border-color: var(--border);
+  color: var(--fg-muted);
+}
+
 .skeleton {
   height: 14px;
   border-radius: 6px;
@@ -966,6 +1113,10 @@ tr.hi td:first-child {
 .approval-title {
   margin: 0;
   font: 600 18px/26px var(--font-display);
+}
+.approval-card.is-highlighted {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .chip-static {
   cursor: default;

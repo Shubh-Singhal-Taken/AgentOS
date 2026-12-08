@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from agentos.orchestration.goal import GoalInterpretation
+
 MAX_REASONING_CHARS = 20_000
 CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
@@ -46,6 +48,11 @@ class ReasoningRequest:
     inputs: tuple[ReasoningInput, ...]
     local_time: str
     required_fields: tuple[str, ...] = ()  # when set, the answer must be one JSON object with these fields
+    # Filled by WorkerRegistry; defaults keep existing scripted reasoners and callers source-compatible.
+    worker_instructions: str = ""
+    output_schema: dict[str, Any] | None = None
+    interpretation: GoalInterpretation | None = None
+    run_id: str | None = None
 
 
 class Reasoner(Protocol):

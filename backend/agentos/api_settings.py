@@ -15,14 +15,17 @@ from pydantic import BaseModel, Field
 
 from agentos.api import RUN_ID_PATTERN, Acting, ApiError, Services, _connections, ok
 from agentos.governance import Role
+from agentos.orchestration.resources import BudgetSettings
 from agentos.llm.providers import DEFAULT_MODELS, KEY_NAMES, LABELS, PROVIDERS
 from agentos.profiles import Profile
 from agentos.services import AppServices
 from agentos.settings_store import (MAX_EXPIRY_MINUTES, MIN_EXPIRY_MINUTES, forget_llm, load_llm_settings, save_llm,
                                     save_policy, stored_llm, validated_llm, validated_policy)
+from agentos.settings_store import load_budgets, save_budgets, validated_budgets
 from agentos.tools.base import ToolError
 from agentos.tools.files import FileScope, PathGuard
-from agentos.tools.setup import load_file_scope, save_file_scope
+from agentos.settings_store import model_drive
+from agentos.tools.setup import FILE_SCOPE_KEY, load_file_scope, save_file_scope
 
 # Keys managed on the Settings screen. Bot tokens and the Google sign-in are managed in Integrations.
 MANAGED_KEYS: dict[str, str] = {
@@ -30,6 +33,7 @@ MANAGED_KEYS: dict[str, str] = {
     "GEMINI_API_KEY": "AI model: Gemini",
     "GROQ_API_KEY": "AI model: Groq",
     "TAVILY_API_KEY": "Web research (Tavily)",
+    "GITHUB_CLIENT_ID": "GitHub: client ID of your OAuth App with Device Flow enabled (not secret)",
 }
 ENDPOINT_KEY = KEY_NAMES["openai_compatible"]
 MAX_FOLDERS = 20
@@ -44,6 +48,7 @@ class LlmBody(BaseModel):
     provider: str = Field(max_length=40)
     model: str = Field(default="", max_length=200)
     base_url: str = Field(default="", max_length=500)
+    models_folder: str | None = Field(default=None, max_length=500)
 
 
 class KeyBody(BaseModel):
@@ -62,6 +67,13 @@ class PolicyBody(BaseModel):
 
 class RoleBody(BaseModel):
     role: Role
+
+
+class ResourceBody(BaseModel):
+    active_time_limit_seconds: int = Field(gt=0, le=86_400)
+    tool_call_limit: int = Field(gt=0, le=10_000)
+    token_budget: int | None = Field(default=100_000, gt=0, le=1_000_000_000)
+    max_active_runs: int = Field(gt=0, le=32)
 
 
 def _admin(acting: Profile) -> None:
@@ -93,10 +105,15 @@ def settings_data(services: AppServices, acting: Profile) -> dict[str, Any]:
     return {
         "can_edit": acting.role.can_manage,
         "llm": {**services.llm_status(), "base_url": load_llm_settings(services.db).base_url,
-                "saved": stored_llm(services.db), "providers": providers},
+                "saved": stored_llm(services.db), "providers": providers,
+                "models_folder": (model_drive(services.db) or {}).get("path", "")},
         "keys": [{"name": name, "purpose": purpose, "source": _key_source(services, name)}
                  for name, purpose in MANAGED_KEYS.items()],
         "file_scope": load_file_scope(services.db).to_dict(),
+        "resources": load_budgets(services.db).to_dict(),
+        "file_scope_chosen": services.db.query_one("SELECT 1 FROM settings WHERE key=?", (FILE_SCOPE_KEY,)) is not None,
+        "has_started_run": services.db.query_one("SELECT 1 FROM runs WHERE profile_id=? AND started_at IS NOT NULL LIMIT 1",
+                                                 (acting.profile_id,)) is not None,
         "policy": _policy_data(services),
     }
 
@@ -149,7 +166,10 @@ def set_llm(body: LlmBody, services: Services, acting: Acting) -> JSONResponse:
     except ValueError as exc:
         raise ApiError(422, "validation", str(exc)) from exc
     note = _guard_endpoint_key(services, value["base_url"])
-    save_llm(services.db, value)
+    try:
+        save_llm(services.db, value, body.models_folder)
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
     return _changed(services, acting, "settings.llm_changed", note, provider=value["provider"], model=value["model"],
                     endpoint_host=urlparse(value["base_url"]).hostname or "")
 
@@ -243,3 +263,16 @@ def set_role(profile_id: ProfileId, body: RoleBody, services: Services, acting: 
                           payload={"display_name": after.display_name, "from": before.role.value,
                                    "to": after.role.value})
     return ok([p.to_dict() for p in services.profiles.list()])
+
+
+@settings_router.post("/settings/resources")
+def set_resources(body: ResourceBody, services: Services, acting: Acting) -> JSONResponse:
+    _admin(acting)
+    try:
+        budgets = validated_budgets(body.active_time_limit_seconds, body.tool_call_limit, body.token_budget,
+                                    body.max_active_runs)
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
+    save_budgets(services.db, budgets)
+    services.apply_budgets(budgets)
+    return _changed(services, acting, "settings.resources_changed", **budgets.to_dict())

@@ -6,14 +6,17 @@ the item stays linked to its run even if the person edits it on the Memory scree
 """
 from __future__ import annotations
 
+import hashlib
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from agentos.db import Database
+from agentos.db import Database, utc_now
 from agentos.memory_store import MemoryItem, MemoryStore
 
 Rating = Literal["up", "down"]
 RECOMMEND_AFTER = 3  # runs of the same goal before it is suggested
 MAX_RECOMMENDATIONS = 5
+MAX_HIDDEN_SCAN = 20  # extra candidates read so dismissed goals do not leave the list empty
 MAX_NOTE = 500
 MAX_GOAL_IN_FEEDBACK = 300
 RATING_TEXT: dict[str, str] = {"up": "helpful", "down": "not helpful"}
@@ -58,10 +61,42 @@ def run_feedback(db: Database, profile_id: str, run_id: str, goal: str) -> dict[
     return {"rating": rating, "note": note}
 
 
+def goal_key(goal: str) -> str:
+    """A hash of the normalised goal: dismissals and snoozes are kept without copying the goal text."""
+    return hashlib.sha256(" ".join(goal.lower().split()).encode()).hexdigest()[:32]
+
+
+def _hidden(db: Database, profile_id: str, now: str) -> set[str]:
+    rows = db.query("SELECT goal_key FROM recommendation_states WHERE profile_id = ? AND (state = 'dismissed' OR "
+                    "(state = 'snoozed' AND snoozed_until > ?))", (profile_id, now))
+    return {r["goal_key"] for r in rows}
+
+
 def recommendations(db: Database, profile_id: str) -> list[dict[str, Any]]:
-    """Goals this profile has run at least RECOMMEND_AFTER times, most recent first."""
+    """Goals this profile has run at least RECOMMEND_AFTER times, most recent first, minus those it dismissed or
+    snoozed."""
     rows = db.query(
         "SELECT goal_text, COUNT(*) AS runs, MAX(created_at) AS last_at FROM runs WHERE profile_id = ?"
         " GROUP BY lower(trim(goal_text)) HAVING COUNT(*) >= ? ORDER BY last_at DESC LIMIT ?",
-        (profile_id, RECOMMEND_AFTER, MAX_RECOMMENDATIONS))
-    return [{"goal_text": r["goal_text"], "runs": int(r["runs"]), "last_at": r["last_at"]} for r in rows]
+        (profile_id, RECOMMEND_AFTER, MAX_RECOMMENDATIONS + MAX_HIDDEN_SCAN))
+    hidden = _hidden(db, profile_id, utc_now())
+    shown = [{"goal_text": r["goal_text"], "goal_key": goal_key(r["goal_text"]), "runs": int(r["runs"]),
+              "last_at": r["last_at"]} for r in rows if goal_key(r["goal_text"]) not in hidden]
+    return shown[:MAX_RECOMMENDATIONS]
+
+
+def _set_state(db: Database, profile_id: str, key: str, state: str, until: str | None) -> None:
+    db.execute("INSERT INTO recommendation_states (profile_id, goal_key, state, snoozed_until, updated_at)"
+               " VALUES (?, ?, ?, ?, ?) ON CONFLICT(profile_id, goal_key) DO UPDATE SET state = excluded.state,"
+               " snoozed_until = excluded.snoozed_until, updated_at = excluded.updated_at",
+               (profile_id, key, state, until, utc_now()))
+
+
+def dismiss(db: Database, profile_id: str, key: str) -> None:
+    _set_state(db, profile_id, key, "dismissed", None)
+
+
+def snooze(db: Database, profile_id: str, key: str, days: int) -> str:
+    until = (datetime.now(UTC) + timedelta(days=days)).isoformat(timespec="seconds")
+    _set_state(db, profile_id, key, "snoozed", until)
+    return until

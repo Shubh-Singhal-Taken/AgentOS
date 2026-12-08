@@ -14,7 +14,8 @@ from agentos.services import AppServices
 from agentos.tools.base import ConnectorState, ToolRegistry, ToolResult
 
 TOKEN = "t" * 64
-MESSAGES = [{"author": "sam", "content": "Pricing page is ready for review"}]
+MESSAGES = [{"author": "sam", "content": "Pricing page is ready for review",
+             "time": "2026-12-06T10:00:00+00:00"}]
 
 
 class StaticGenerator:
@@ -42,7 +43,8 @@ class App:
 
     def _post(self, args: Any, ctx: Any) -> ToolResult:
         self.posted.append(args.model_dump())
-        return ToolResult({"message_id": "m1"}, "Posted", verification="Message found in #atlas-dev")
+        return ToolResult({"message_id": "m1", "channel": "#atlas-dev"}, "Posted",
+                          verification="Message found in #atlas-dev")
 
     def headers(self, profile_id: str | None = None, **extra: str) -> dict[str, str]:
         result = {TOKEN_HEADER: TOKEN, PROFILE_HEADER: profile_id or self.admin}

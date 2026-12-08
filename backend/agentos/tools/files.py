@@ -419,6 +419,24 @@ class FileTools:
         return ToolResult({"from": str(source), "to": str(destination)}, f"Moved {source.name} to {destination}.",
                           verification="Checked that the file is in the new place and gone from the old one.")
 
+    def recover_move(self, args: FilesMoveArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: an earlier move took effect if the file is at the destination and gone from the source."""
+        guard = self._guard()
+        source = guard.check(args.source, must_exist=False)
+        destination = guard.check(args.destination, must_exist=False)
+        if destination.is_file() and not source.exists():
+            return ToolResult({"from": str(source), "to": str(destination)}, f"{source.name} had already been moved.",
+                              verification="The file is already in the new place and gone from the old one.")
+        return None
+
+    def recover_delete(self, args: FilesPathArgs, context: ToolContext) -> ToolResult | None:
+        """Read-only: an earlier delete took effect if the file is no longer in its folder."""
+        path = self._guard().check(args.path, must_exist=False)
+        if path.exists():
+            return None
+        return ToolResult({"recycled": str(path)}, f"{path.name} had already left its folder.",
+                          verification="The file is no longer in its folder; check the Recycle Bin to restore it.")
+
     def delete(self, args: FilesPathArgs, context: ToolContext) -> ToolResult:
         path = self._guard().check(args.path)
         if path.is_dir():
