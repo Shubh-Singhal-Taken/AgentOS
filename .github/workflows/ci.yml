@@ -133,7 +133,7 @@ jobs:
           Write-Host "Version consistency verified: $pkgVer"
 
           $trackedSensitive = git ls-files | Where-Object {
-            $_ -match '(^|/)\.env($|\.)' -or $_ -match 'client_secret.*\.json$' -or $_ -match '\.(sqlite|sqlite3|db|pem|p12)$'
+            ($_ -match '(^|/)\.env($|\.)' -and $_ -notmatch '(^|/)\.env\.example$') -or $_ -match 'client_secret.*\.json$' -or $_ -match '\.(sqlite|sqlite3|db|pem|p12)$'
           }
           if ($trackedSensitive) {
             throw "Sensitive file(s) tracked in git: $($trackedSensitive -join ', ')"
