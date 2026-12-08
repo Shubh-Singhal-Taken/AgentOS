@@ -20,7 +20,7 @@ jobs:
       installer_name: ${{ steps.meta.outputs.installer_name }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify tag format and version synchronization
         id: meta
