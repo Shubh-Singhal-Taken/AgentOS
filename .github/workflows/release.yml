@@ -110,7 +110,7 @@ jobs:
       contents: write
     steps:
       - name: Download verified installer artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: agentos-windows-installer
           path: dist
