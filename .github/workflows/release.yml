@@ -93,7 +93,7 @@ jobs:
           "$hash  ${{ steps.meta.outputs.installer_name }}" | Out-File -FilePath packaging/dist/installer/SHA256SUMS.txt -Encoding utf8
 
       - name: Upload installer artifacts for approval
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: agentos-windows-installer
           path: |
