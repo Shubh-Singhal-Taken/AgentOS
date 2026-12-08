@@ -16,7 +16,7 @@ dependencies = [
     "pywin32==312",
     "send2trash~=2.2.0",
     "httpx~=0.29.0",
-    "pypdf~=6.4",
+    "pypdf>=6.4,<8.0",
     "python-docx~=1.2",
     "langchain-openai~=1.8.5",
     "google-auth-oauthlib~=1.5.0",
