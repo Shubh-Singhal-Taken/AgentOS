@@ -23,7 +23,8 @@ export function RunList({ profile, openIn }: RunListProps) {
   const runs = usePolled(
     () => api.listRuns(profile.profile_id, 30),
     `runs:${profile.profile_id}`,
-    (data) => (data?.some(isActive) ? LIST_POLL_MS : null)
+    // A queued run starts by itself when a slot frees up, so the list keeps polling while one waits.
+    (data) => (data?.some((run) => isActive(run) || run.status === 'QUEUED') ? LIST_POLL_MS : null)
   )
 
   if (runs.loading) {

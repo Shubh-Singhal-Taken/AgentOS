@@ -2,8 +2,10 @@
  * Settings & Governance (SCR-09): the AI model, keys, file access, risk policy and roles. Every profile can look;
  * only an Admin can change anything, and the backend enforces that too. Every change is written to the audit log.
  */
+import { useState } from 'react'
 import type { Profile } from '../../../shared/api'
 import { FileScopeSection, PolicySection, RolesSection } from '../components/GovernanceSections'
+import { PolicyHistory } from '../components/PolicyHistory'
 import { KeysSection, ModelSection } from '../components/SettingsSections'
 import { Callout } from '../components/ui'
 import { api } from '../lib/api'
@@ -24,10 +26,22 @@ export function Settings({ profile, profiles, onAppChanged }: SettingsProps) {
     () => null
   )
   const data = settings.data
+  // After a restore the policy form starts again from the restored policy, once the reloaded settings carry it.
+  const [policyKey, setPolicyKey] = useState(0)
+  const [pendingRestore, setPendingRestore] = useState<number | null>(null)
+  if (pendingRestore !== null && data && (data.policy.version ?? 0) >= pendingRestore) {
+    setPolicyKey(pendingRestore)
+    setPendingRestore(null)
+  }
 
   function changed(): void {
     settings.reload()
     onAppChanged()
+  }
+
+  function restored(version: number): void {
+    setPendingRestore(version)
+    changed()
   }
 
   const shared = { profileId: profile.profile_id, onChanged: changed }
@@ -62,7 +76,8 @@ export function Settings({ profile, profiles, onAppChanged }: SettingsProps) {
           <ModelSection data={data} {...shared} />
           <KeysSection data={data} {...shared} />
           <FileScopeSection data={data} {...shared} />
-          <PolicySection data={data} {...shared} />
+          <PolicySection key={policyKey} data={data} {...shared} />
+          <PolicyHistory data={data} profileId={profile.profile_id} profiles={profiles} onRestored={restored} />
           <RolesSection profile={profile} profiles={profiles} canEdit={data.can_edit} onChanged={onAppChanged} />
         </div>
       )}

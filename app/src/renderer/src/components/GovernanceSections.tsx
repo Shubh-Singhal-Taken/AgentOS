@@ -2,9 +2,10 @@
  * Settings & Governance: file access, the risk policy and roles. Admins edit; everyone else sees what is in force.
  * The backend checks everything again: a tier can only be raised, and the last Admin cannot be demoted.
  */
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import type { FileScopeMode, Profile, RiskTier, Role } from '../../../shared/api'
 import { api } from '../lib/api'
+import { DeleteProfileConfirm } from './DeleteProfile'
 import { Section, type SectionProps } from './SettingsSections'
 import { RiskBadge } from './ui'
 import { NoticeView, useAction } from './useAction'
@@ -215,6 +216,25 @@ interface RolesProps {
 
 export function RolesSection({ profile, profiles, canEdit, onChanged }: RolesProps) {
   const { busy, notice, run } = useAction(onChanged)
+  const [deleting, setDeleting] = useState<Profile | null>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+
+  function askDelete(target: Profile, trigger: HTMLElement): void {
+    returnFocus.current = trigger
+    setDeleting(target)
+  }
+
+  function keepProfile(): void {
+    setDeleting(null)
+    returnFocus.current?.focus()
+  }
+
+  function remove(target: Profile, typedName: string): void {
+    void run(() => api.deleteProfile(profile.profile_id, target.profile_id, typedName), () => {
+      setDeleting(null)
+      return { tone: 'ok', text: `${target.display_name} was deleted. Their audit history stays in the log.` }
+    })
+  }
 
   function change(target: Profile, role: Role): void {
     void run(() => api.setRole(profile.profile_id, target.profile_id, role), () => ({
@@ -253,9 +273,31 @@ export function RolesSection({ profile, profiles, canEdit, onChanged }: RolesPro
             ) : (
               <span className="pill st-pending">{ROLE_LABEL[p.role]}</span>
             )}
+            {canEdit && (
+              <button
+                className="btn"
+                type="button"
+                disabled={busy}
+                aria-label={`Delete profile ${p.display_name}`}
+                aria-expanded={deleting?.profile_id === p.profile_id}
+                onClick={(event) => askDelete(p, event.currentTarget)}
+              >
+                Delete profile…
+              </button>
+            )}
           </li>
         ))}
       </ul>
+      {canEdit && deleting && (
+        <DeleteProfileConfirm
+          key={deleting.profile_id}
+          target={deleting}
+          isSelf={deleting.profile_id === profile.profile_id}
+          busy={busy}
+          onCancel={keepProfile}
+          onConfirm={(typedName) => remove(deleting, typedName)}
+        />
+      )}
       <NoticeView notice={notice} />
     </Section>
   )

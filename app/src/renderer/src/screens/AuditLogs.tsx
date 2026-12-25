@@ -4,6 +4,7 @@
  */
 import { useState } from 'react'
 import type { ApiResult, AuditEvent, ChainCheck, Profile, Run } from '../../../shared/api'
+import { AuditFilterBar, hasFilters, NO_FILTERS, type AuditFilterValues } from '../components/AuditFilterBar'
 import { DecisionTree } from '../components/DecisionTree'
 import { navigate } from '../components/Shell'
 import { Callout } from '../components/ui'
@@ -16,6 +17,7 @@ import { usePolled } from '../lib/usePolled'
 const REFRESH_MS = 5000
 const RUN_CHOICES = 50
 const GOAL_PREVIEW = 70
+const EVENT_LIMIT = 200
 const NO_EVENTS: ApiResult<AuditEvent[]> = { ok: true, data: [] }
 
 interface AuditProps {
@@ -97,9 +99,14 @@ export function AuditLogs({ profile, profiles, runId }: AuditProps) {
   const seesAll = profile.role !== 'member'
   const runs = usePolled(() => api.listRuns(profile.profile_id, RUN_CHOICES), `audit-runs:${profile.profile_id}`, () => null)
   const selected = runId ?? (seesAll ? null : (runs.data?.[0]?.run_id ?? null))
+  const [filters, setFilters] = useState<AuditFilterValues>(NO_FILTERS)
+  const filtered = hasFilters(filters)
   const events = usePolled(
-    () => (selected || seesAll ? api.audit(profile.profile_id, selected ?? undefined) : Promise.resolve(NO_EVENTS)),
-    `audit:${profile.profile_id}:${selected ?? 'all'}`,
+    () =>
+      selected || seesAll
+        ? api.auditFiltered(profile.profile_id, { ...filters, runId: selected ?? undefined, limit: EVENT_LIMIT })
+        : Promise.resolve(NO_EVENTS),
+    `audit:${profile.profile_id}:${selected ?? 'all'}:${JSON.stringify(filters)}`,
     () => REFRESH_MS
   )
   const [check, setCheck] = useState<ChainCheck | null>(null)
@@ -159,6 +166,14 @@ export function AuditLogs({ profile, profiles, runId }: AuditProps) {
           </a>
         )}
       </div>
+      <AuditFilterBar filters={filters} profiles={profiles} onChange={setFilters} />
+      {filtered && (selected || seesAll) && !events.loading && !events.error && (
+        <p className="small muted" role="status" aria-live="polite" style={{ margin: 0 }}>
+          {rows.length === EVENT_LIMIT
+            ? `Showing the latest ${EVENT_LIMIT} matching events.`
+            : `${rows.length} ${rows.length === 1 ? 'event matches' : 'events match'} these filters.`}
+        </p>
+      )}
       {events.error && (
         <Callout tone="danger" role="alert">
           {events.error}
@@ -167,7 +182,12 @@ export function AuditLogs({ profile, profiles, runId }: AuditProps) {
       {!seesAll && !selected && !runs.loading && (
         <Callout tone="info">Run a goal from the Command Center; its audit trail and decision tree appear here.</Callout>
       )}
-      {selected && list.length > 0 && (
+      {selected && filtered && list.length > 0 && (
+        <p className="small muted" style={{ margin: 0 }}>
+          Clear the filters to see this run's full decision tree.
+        </p>
+      )}
+      {selected && !filtered && list.length > 0 && (
         <section className="panel" aria-labelledby="decision-tree">
           <div className="panel-body stack">
             <h2 id="decision-tree" className="connector-title">
@@ -178,7 +198,11 @@ export function AuditLogs({ profile, profiles, runId }: AuditProps) {
         </section>
       )}
       {(selected || seesAll) && !events.loading && rows.length === 0 && !events.error ? (
-        <p className="small muted">No events yet.</p>
+        filtered ? (
+          <p className="small muted">No events match these filters. Use Clear filters above to see every event.</p>
+        ) : (
+          <p className="small muted">No events yet.</p>
+        )
       ) : (
         rows.length > 0 && <EventTable rows={rows} profiles={profiles} showRun={!selected} />
       )}

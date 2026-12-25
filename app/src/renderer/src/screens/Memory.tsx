@@ -1,24 +1,21 @@
 /**
  * Memory (SCR-06): what AgentOS remembers for the current profile: preferences, project and team facts, run history
- * and feedback. Each new goal recalls the items that share its words, and the plan says which it used. Only this
- * profile sees its items; the audit log records changes but never their text.
+ * and feedback. Each new goal recalls the items that share its words, and the plan says which it used. Agents'
+ * suggestions wait for the owner's confirmation; each item keeps its earlier versions and the runs that used it; the
+ * team directory says who is who. Only this profile sees its items; the audit log records changes but never their text.
  */
 import { useState, type FormEvent } from 'react'
 import type { MemoryItem, MemoryType, Profile } from '../../../shared/api'
+import { MemoryDetailToggles, MemoryHistory, MemoryUsageList, type MemoryDetail } from '../components/MemoryHistory'
+import { MemorySuggestions } from '../components/MemorySuggestions'
+import { MEMORY_TYPES as TYPES, MemorySource as Source, TYPE_LABEL } from '../components/memoryParts'
+import { TeamDirectory } from '../components/TeamDirectory'
 import { Callout } from '../components/ui'
 import { NoticeView, useAction } from '../components/useAction'
 import { api } from '../lib/api'
-import { formatTime, shortId } from '../lib/format'
+import { formatTime } from '../lib/format'
 import { usePolled } from '../lib/usePolled'
 
-const TYPES: ReadonlyArray<{ type: MemoryType; label: string; hint: string }> = [
-  { type: 'preference', label: 'Preference', hint: 'How things should be done, for example "Alex prefers mornings".' },
-  { type: 'project', label: 'Project', hint: 'Facts about a project: dates, owners, decisions.' },
-  { type: 'team', label: 'Team', hint: 'Who is who: roles, addresses, channels.' },
-  { type: 'episode', label: 'History', hint: 'What happened in a past run.' },
-  { type: 'feedback', label: 'Feedback', hint: 'What went well or badly in a run.' }
-]
-const TYPE_LABEL = Object.fromEntries(TYPES.map((t) => [t.type, t.label])) as Record<MemoryType, string>
 const MAX_CONTENT = 2000
 
 function TypeSelect({ id, value, onChange }: { id: string; value: MemoryType; onChange: (type: MemoryType) => void }) {
@@ -33,20 +30,6 @@ function TypeSelect({ id, value, onChange }: { id: string; value: MemoryType; on
   )
 }
 
-const RUN_ID = /^[0-9a-f]{32}$/
-
-function Source({ source }: { source: string | null }) {
-  const [kind = '', runId = ''] = (source ?? '').split(':')
-  if ((kind === 'run' || kind === 'feedback') && RUN_ID.test(runId)) {
-    return (
-      <a className="cell-link small" href={`#workspace/${runId}`}>
-        {kind === 'run' ? `Saved by an agent in run ${shortId(runId)}` : `Your feedback on run ${shortId(runId)}`}
-      </a>
-    )
-  }
-  return <span className="small muted">Added by you</span>
-}
-
 interface ItemRowProps {
   item: MemoryItem
   profileId: string
@@ -59,7 +42,14 @@ function ItemRow({ item, profileId, canEdit, onChanged }: ItemRowProps) {
   const [confirming, setConfirming] = useState(false)
   const [type, setType] = useState<MemoryType>(item.type)
   const [content, setContent] = useState(item.content)
+  const [detail, setDetail] = useState<MemoryDetail | null>(null)
   const { busy, notice, run } = useAction(onChanged)
+
+  function startEditing(): void {
+    setType(item.type) // the item may have changed (for example by a restore) since this row first rendered
+    setContent(item.content)
+    setEditing(true)
+  }
 
   function save(event: FormEvent): void {
     event.preventDefault()
@@ -99,12 +89,14 @@ function ItemRow({ item, profileId, canEdit, onChanged }: ItemRowProps) {
       ) : (
         <p style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.content}</p>
       )}
-      {!editing && canEdit && (
+      {!editing && (
         <div className="row">
-          <button className="btn" type="button" disabled={busy} onClick={() => setEditing(true)}>
-            Edit
-          </button>
-          {confirming ? (
+          {canEdit && (
+            <button className="btn" type="button" disabled={busy} onClick={startEditing}>
+              Edit
+            </button>
+          )}
+          {canEdit && confirming ? (
             <>
               <span className="small">Forget this item?</span>
               <button className="btn" type="button" onClick={() => setConfirming(false)}>
@@ -119,14 +111,23 @@ function ItemRow({ item, profileId, canEdit, onChanged }: ItemRowProps) {
                 Forget
               </button>
             </>
-          ) : (
+          ) : canEdit ? (
             <button className="btn" type="button" onClick={() => setConfirming(true)}>
               Forget…
             </button>
-          )}
+          ) : null}
+          <MemoryDetailToggles
+            itemId={item.item_id}
+            open={detail}
+            onToggle={(next) => setDetail(detail === next ? null : next)}
+          />
         </div>
       )}
       <NoticeView notice={notice} />
+      {!editing && detail === 'history' && (
+        <MemoryHistory itemId={item.item_id} profileId={profileId} canEdit={canEdit} onChanged={onChanged} />
+      )}
+      {!editing && detail === 'usage' && <MemoryUsageList itemId={item.item_id} profileId={profileId} />}
     </li>
   )
 }
@@ -188,6 +189,7 @@ export function Memory({ profile }: { profile: Profile }) {
     () => null
   )
   const items = memory.data?.items ?? []
+  const suggestions = memory.data?.suggestions ?? []
   const canEdit = profile.role !== 'auditor' // Auditors are read-only; the backend refuses their changes too
 
   function search(event: FormEvent): void {
@@ -211,6 +213,12 @@ export function Memory({ profile }: { profile: Profile }) {
       ) : (
         <Callout tone="info">Auditors can read memory but not change it.</Callout>
       )}
+      <MemorySuggestions
+        suggestions={suggestions}
+        profileId={profile.profile_id}
+        canEdit={canEdit}
+        onChanged={memory.reload}
+      />
       <form className="row" onSubmit={search} role="search">
         <input
           className="input"
@@ -266,9 +274,10 @@ export function Memory({ profile }: { profile: Profile }) {
         <section className="panel" aria-label="Remembered items">
           <div className="panel-body">
             <ul className="settings-list">
+              {/* Keyed by ID only: a row stays mounted across edits and restores, keeping its open panel and result. */}
               {items.map((item) => (
                 <ItemRow
-                  key={`${item.item_id}:${item.updated_at}`}
+                  key={item.item_id}
                   item={item}
                   profileId={profile.profile_id}
                   canEdit={canEdit}
@@ -279,6 +288,7 @@ export function Memory({ profile }: { profile: Profile }) {
           </div>
         </section>
       )}
+      <TeamDirectory profileId={profile.profile_id} canEdit={canEdit} />
     </>
   )
 }

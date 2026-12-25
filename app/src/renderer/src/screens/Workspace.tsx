@@ -1,8 +1,13 @@
 /** Execution Workspace (SCR-03): live timeline of one run's steps, their outputs, the final report, and cancel. */
 import { useState } from 'react'
 import type { PlanStep, Profile, Run, RunStatus, StepStatus } from '../../../shared/api'
+import { DELETABLE, DeleteRun } from '../components/DeleteRun'
 import { FinalReportPanel } from '../components/FinalReport'
+import { ReplanHistory, replanMark } from '../components/ReplanHistory'
 import { RunFeedback } from '../components/RunFeedback'
+import { RunMemoryUsed } from '../components/RunMemoryUsed'
+import { QueuedNotice, RunLimitNotice, RunResourcesPanel } from '../components/RunResources'
+import { navigate } from '../components/Shell'
 import { NoticeView, useAction } from '../components/useAction'
 import { RunStatusPill, StepStatusPill, stepLabel, stepTone } from '../components/status'
 import { AgentChip, Callout, Icon, RiskBadge } from '../components/ui'
@@ -12,11 +17,13 @@ import { usePolled } from '../lib/usePolled'
 import { RunList } from './RunList'
 
 const ACTIVE_POLL_MS = 750
+const QUEUED_POLL_MS = 2000
 const RETRY_MS = 3000
 const MAX_OUTPUT_CHARS = 8000
 const CANCELLABLE: ReadonlySet<RunStatus> = new Set([
   'CLARIFYING',
   'PLAN_READY',
+  'QUEUED',
   'RUNNING',
   'WAITING_FOR_APPROVAL',
   'RETRYING'
@@ -51,7 +58,15 @@ function OutputView({ output }: { output: unknown }) {
   return <pre className="output">{shown}</pre>
 }
 
-function StepCard({ step, retry, reload }: { step: PlanStep; retry?: () => ReturnType<typeof api.retryStep>; reload: () => void }) {
+interface StepCardProps {
+  step: PlanStep
+  /** "Replaced by replan 1" or "Added by replan 1"; null for a step of the original plan that still stands. */
+  mark: string | null
+  retry?: () => ReturnType<typeof api.retryStep>
+  reload: () => void
+}
+
+function StepCard({ step, mark, retry, reload }: StepCardProps) {
   const action = useAction(reload)
   const app = step.tool?.split('.')[0] ?? ''
   const connector = ({ gmail: 'Google', calendar: 'Google', discord: 'Discord', slack: 'Slack', web: 'Web research', github: 'GitHub' } as Record<string, string>)[app] ?? app
@@ -64,6 +79,7 @@ function StepCard({ step, retry, reload }: { step: PlanStep; retry?: () => Retur
         <b className="step-title">{step.title}</b>
         <StepStatusPill status={step.status} />
       </div>
+      {mark && <span className="small muted">{mark}</span>}
       <div className="row small muted">
         <AgentChip agent={step.agent} />
         <span className="mono">{step.tool ?? 'reasoning step'}</span>
@@ -124,7 +140,11 @@ function RunDetail({ profile, runId }: { profile: Profile; runId: string }) {
   const run = usePolled(
     () => api.getRun(profile.profile_id, runId),
     `run:${runId}`,
-    (data) => (data === null ? RETRY_MS : isActive(data) ? ACTIVE_POLL_MS : null)
+    (data) => {
+      if (data === null) return RETRY_MS
+      if (isActive(data)) return ACTIVE_POLL_MS
+      return data.status === 'QUEUED' ? QUEUED_POLL_MS : null
+    }
   )
   const [busy, setBusy] = useState<'start' | 'cancel' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -199,7 +219,9 @@ interface RunViewProps {
 function RunView(props: RunViewProps) {
   const { run, profileId, isAuditor, busy, actionError, confirmingCancel } = props
   const waiting = run.steps.filter((s) => s.status === 'awaiting_approval')
-  const canAct = !isAuditor && (props.canManage || run.profile_id === profileId)
+  const isOwner = run.profile_id === profileId
+  const canAct = !isAuditor && (props.canManage || isOwner)
+  const replans = run.replans ?? []
   return (
     <>
       <div className="stack" style={{ gap: 12 }}>
@@ -269,6 +291,8 @@ function RunView(props: RunViewProps) {
           </span>
         </Callout>
       )}
+      <QueuedNotice run={run} canCancel={canAct} />
+      <RunLimitNotice run={run} />
       {waiting.length > 0 && (
         <Callout tone="warn" role="status">
           <b>
@@ -292,11 +316,18 @@ function RunView(props: RunViewProps) {
         </h2>
         <ol className="timeline">
           {run.steps.map((step) => (
-            <StepCard key={step.key} step={step} reload={props.reload} retry={canAct && run.status !== 'CANCELLED'
-              ? () => api.retryStep(profileId, run.run_id, step.key) : undefined} />
+            <StepCard key={step.key} step={step} mark={replanMark(step, replans)} reload={props.reload}
+              retry={canAct && run.status !== 'CANCELLED' && !step.superseded_by
+                ? () => api.retryStep(profileId, run.run_id, step.key) : undefined} />
           ))}
         </ol>
       </section>
+      <ReplanHistory replans={replans} />
+      {run.resources && <RunResourcesPanel resources={run.resources} />}
+      <RunMemoryUsed profileId={profileId} runId={run.run_id} status={run.status} />
+      {isOwner && !isAuditor && DELETABLE.has(run.status) && (
+        <DeleteRun profileId={profileId} runId={run.run_id} onDeleted={() => navigate('workspace')} />
+      )}
     </>
   )
 }

@@ -32,6 +32,7 @@ export type RunStatus =
   | 'PLANNING'
   | 'CLARIFYING'
   | 'PLAN_READY'
+  | 'QUEUED'
   | 'RUNNING'
   | 'WAITING_FOR_APPROVAL'
   | 'RETRYING'
@@ -83,8 +84,41 @@ export interface PlanStep {
   attempts: number
   started_at: string | null
   finished_at: string | null
+  /** Set on a replacement step added by automatic replanning. */
+  replan_id?: string | null
+  /** Set on an original step that a replan replaced; it stays visible as history. */
+  superseded_by?: string | null
   /** Present on a single run (GET /api/runs/{id}); left out of run lists. */
   output?: unknown
+}
+
+export interface Replan {
+  attempt_id: string
+  attempt: number
+  trigger_step_key: string
+  status: string
+  reason: string
+  affected_keys: string[]
+  replacement_keys: string[]
+  error: StepError | null
+  created_at: string
+  finished_at: string | null
+}
+
+export interface RunResources {
+  limits: { active_time_seconds: number; tool_calls: number; total_tokens: number | null }
+  usage: {
+    active_time_ms: number
+    tool_calls: number
+    input_tokens: number | null
+    output_tokens: number | null
+    total_tokens: number | null
+    llm_calls: number
+    token_usage_available: boolean
+    replans: number
+  }
+  limit_reason: string | null
+  queue_requested_at: string | null
 }
 
 export interface FinalReport {
@@ -121,6 +155,10 @@ export interface Run {
   started_at: string | null
   finished_at: string | null
   missing_connectors: string[]
+  replans?: Replan[]
+  resources?: RunResources
+  /** Why a resource limit stopped the run (for example active_time or tool_calls), or null. */
+  limit_reason?: string | null
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'invalidated'
@@ -149,6 +187,8 @@ export interface Approval {
   decided_by: string | null
   reason: string | null
   edited_from: string | null
+  /** Set when this request was asked again for an expired one with the identical payload. */
+  reissued_from?: string | null
   goal_text: string
 }
 
@@ -195,8 +235,71 @@ export interface RunRating {
 
 export interface Recommendation {
   goal_text: string
+  /** Stable key of the goal group, used to dismiss or snooze it. */
+  goal_key: string
   runs: number
   last_at: string
+  /** How similar goals were grouped: by meaning (local model) or by shared words. */
+  matched_by: 'meaning' | 'words'
+}
+
+export type MemoryStatus = 'active' | 'suggested'
+
+export interface MemoryVersion {
+  version_id: string
+  type: MemoryType
+  content: string
+  change: 'updated' | 'restored'
+  saved_at: string
+}
+
+export interface MemoryUsage {
+  run_id: string
+  used_at: string
+  goal_text: string
+  status: string
+}
+
+export interface RunMemoryUse {
+  item_id: string
+  type: string
+  /** Left out when an Admin or Auditor reviews another profile's run. */
+  content?: string
+  forgotten: boolean
+}
+
+export interface TeamMember {
+  member_id: string
+  name: string
+  role: string
+  email: string | null
+  handle: string | null
+  timezone: string | null
+  reports_to: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type TeamMemberInput = Pick<TeamMember, 'name' | 'role' | 'email' | 'handle' | 'timezone' | 'reports_to'>
+
+export interface PolicyVersion {
+  version: number
+  policy: { overrides: Record<string, RiskTier>; approval_expiry_minutes: number }
+  changed_by: string | null
+  changed_at: string
+  restored_from: number | null
+}
+
+export interface AuditFilters {
+  runId?: string
+  /** Prefix such as "approval." */
+  eventType?: string
+  /** Prefix such as "agent:" or "profile:<id>" */
+  actor?: string
+  /** Payload status or decision, such as failed or approved. */
+  outcome?: string
+  text?: string
+  limit?: number
 }
 
 export type MemoryType = 'preference' | 'project' | 'team' | 'episode' | 'feedback'
@@ -209,6 +312,8 @@ export interface MemoryItem {
   source: string | null
   created_at: string
   updated_at: string
+  /** An agent's suggestion is not used until its owner confirms it. */
+  status?: MemoryStatus
 }
 
 export interface AuditEvent {
@@ -270,6 +375,8 @@ export interface SettingsData {
   file_scope_chosen: boolean
   has_started_run: boolean
   policy: {
+    /** Number of the current saved policy version, or null before the first save. */
+    version?: number | null
     approval_expiry_minutes: number
     min_expiry_minutes: number
     max_expiry_minutes: number

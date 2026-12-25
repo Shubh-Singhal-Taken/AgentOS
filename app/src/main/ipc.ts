@@ -13,6 +13,10 @@ const PROFILE_ID = new RegExp(`^${HEX_ID}$`)
 const MAX_PATH_LENGTH = 300
 const MAX_BODY_BYTES = 64 * 1024
 const APPROVAL_QUERY = `(status=(pending|approved|rejected|expired|invalidated)|run_id=${HEX_ID}|limit=\\d{1,3})`
+// Audit filters are bounded here and validated again by the backend, which binds every value as a parameter.
+const AUDIT_QUERY =
+  `(run_id=${HEX_ID}|limit=\\d{1,3}|event_type=[a-z_.]{1,60}|actor=[a-z_:%0-9A-F]{1,120}` +
+  `|outcome=[A-Za-z_]{1,30}|q=[\\w%.!~*'()-]{1,300})`
 
 const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['GET', /^\/api\/profiles$/],
@@ -23,7 +27,7 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['POST', /^\/api\/runs$/],
   ['GET', new RegExp(`^/api/runs/${HEX_ID}$`)],
   ['POST', new RegExp(`^/api/runs/${HEX_ID}/clarifications$`)],
-  ['GET', new RegExp(`^/api/audit(\\?(run_id=${HEX_ID})?&?(limit=\\d{1,3})?)?$`)],
+  ['GET', new RegExp(`^/api/audit(\\?${AUDIT_QUERY}(&${AUDIT_QUERY})*)?$`)],
   ['POST', /^\/api\/audit\/verify$/],
   ['POST', new RegExp(`^/api/runs/${HEX_ID}/(start|cancel)$`)],
   ['POST', new RegExp(`^/api/runs/${HEX_ID}/steps/S[0-9]{1,2}/retry$`)],
@@ -41,11 +45,27 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['POST', new RegExp(`^/api/memory/${HEX_ID}$`)],
   ['DELETE', new RegExp(`^/api/memory/${HEX_ID}$`)],
   ['GET', /^\/api\/settings$/],
-  ['POST', /^\/api\/settings\/(llm|llm\/reset|file-scope|policy)$/],
+  ['POST', /^\/api\/settings\/(llm|llm\/reset|file-scope|policy|resources)$/],
   ['POST', /^\/api\/settings\/keys\/[A-Z][A-Z0-9_]{2,40}$/],
   ['DELETE', /^\/api\/settings\/keys\/[A-Z][A-Z0-9_]{2,40}$/],
   ['POST', new RegExp(`^/api/profiles/${HEX_ID}/role$`)],
-  ['POST', /^\/api\/connectors\/discord\/(token|disconnect)$/]
+  ['POST', /^\/api\/connectors\/discord\/(token|disconnect)$/],
+  // W05-W07: run deletion and memory provenance, request-again (never approves), memory lifecycle, team, policy
+  // history and profile deletion. Each route enforces ownership and role checks in the backend.
+  ['DELETE', new RegExp(`^/api/runs/${HEX_ID}$`)],
+  ['GET', new RegExp(`^/api/runs/${HEX_ID}/memory$`)],
+  ['POST', new RegExp(`^/api/approvals/${HEX_ID}/request-again$`)],
+  ['POST', new RegExp(`^/api/recommendations/${HEX_ID}/(dismiss|snooze)$`)],
+  ['POST', new RegExp(`^/api/memory/${HEX_ID}/(confirm|dismiss)$`)],
+  ['GET', new RegExp(`^/api/memory/${HEX_ID}/(history|usage)$`)],
+  ['POST', new RegExp(`^/api/memory/${HEX_ID}/restore/${HEX_ID}$`)],
+  ['GET', /^\/api\/team$/],
+  ['POST', /^\/api\/team$/],
+  ['POST', new RegExp(`^/api/team/${HEX_ID}$`)],
+  ['DELETE', new RegExp(`^/api/team/${HEX_ID}$`)],
+  ['GET', /^\/api\/settings\/policy\/history$/],
+  ['POST', /^\/api\/settings\/policy\/restore\/[1-9][0-9]{0,6}$/],
+  ['DELETE', new RegExp(`^/api/profiles/${HEX_ID}$`)]
   // Approval decisions are deliberately absent: they go through agentos:decide (native confirmation, see decide.ts).
 ]
 
@@ -55,7 +75,7 @@ function refused<T>(errorClass: string, message: string): ApiResult<T> {
   return { ok: false, error: { class: errorClass, message } }
 }
 
-function isAllowed(method: unknown, path: unknown): method is HttpMethod {
+export function isAllowed(method: unknown, path: unknown): method is HttpMethod {
   return (
     typeof method === 'string' &&
     typeof path === 'string' &&

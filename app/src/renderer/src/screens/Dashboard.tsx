@@ -2,8 +2,8 @@
  * Dashboard (SCR-01): what needs you now, what is running, what finished, goals you often run, and whether your apps
  * are connected. Every number comes from the backend; nothing here is estimated.
  */
-import type { ReactNode } from 'react'
-import type { Approval, Connector, Profile, Run } from '../../../shared/api'
+import { useState, type ReactNode } from 'react'
+import type { Approval, Connector, Profile, Recommendation, Run } from '../../../shared/api'
 import { navigate } from '../components/Shell'
 import { SetupChecklist } from '../components/SetupChecklist'
 import { RunStatusPill } from '../components/status'
@@ -97,16 +97,45 @@ function AppLines({ connectors }: { connectors: Connector[] }) {
   )
 }
 
+const SNOOZE_DAYS = 7
+const GROUPED_BY: Record<Recommendation['matched_by'], string> = { meaning: 'grouped by meaning', words: 'grouped by words' }
+
+/** The list as the last dismiss or snooze returned it, valid until the next load of the recommendations. */
+interface ListUpdate {
+  base: Recommendation[] | null
+  list: Recommendation[]
+}
+
 function Recommendations({ profile }: { profile: Profile }) {
   const recs = usePolled(() => api.recommendations(profile.profile_id), `recs:${profile.profile_id}`, () => null)
   const { busy, notice, run } = useAction(recs.reload)
-  const items = recs.data ?? []
+  const hide = useAction(() => undefined) // the answer is the new list: no reload needed
+  const [update, setUpdate] = useState<ListUpdate | null>(null)
+  const items = update && update.base === recs.data ? update.list : (recs.data ?? [])
   const canRun = profile.role !== 'auditor'
+  const anyBusy = busy || hide.busy
 
   function planAgain(goal: string): void {
     void run(() => api.submitGoal(profile.profile_id, goal), (data) => {
       navigate('workspace', data.run_id)
       return null
+    })
+  }
+
+  function hideGoal(item: Recommendation, how: 'dismiss' | 'snooze'): void {
+    const request =
+      how === 'dismiss'
+        ? () => api.dismissRecommendation(profile.profile_id, item.goal_key)
+        : () => api.snoozeRecommendation(profile.profile_id, item.goal_key, SNOOZE_DAYS)
+    void hide.run(request, (list) => {
+      setUpdate({ base: recs.data, list })
+      return {
+        tone: 'ok',
+        text:
+          how === 'dismiss'
+            ? `"${item.goal_text}" will not be suggested again.`
+            : `"${item.goal_text}" is hidden for ${SNOOZE_DAYS} days.`
+      }
     })
   }
 
@@ -119,23 +148,44 @@ function Recommendations({ profile }: { profile: Profile }) {
       ) : (
         <ul className="settings-list">
           {items.map((item) => (
-            <li key={item.goal_text} className="row">
+            <li key={item.goal_key} className="row">
               <span className="stack" style={{ gap: 0, flex: 1, minWidth: 0 }}>
                 <span className="truncate">{item.goal_text}</span>
                 <span className="small muted">
-                  Run {item.runs} times, last {formatTime(item.last_at)}
+                  Run {item.runs} times, last {formatTime(item.last_at)} · {GROUPED_BY[item.matched_by]}
                 </span>
               </span>
               {canRun && (
-                <button className="btn" type="button" disabled={busy} onClick={() => planAgain(item.goal_text)}>
-                  Plan it again
-                </button>
+                <span className="row" style={{ gap: 6 }}>
+                  <button className="btn" type="button" disabled={anyBusy} onClick={() => planAgain(item.goal_text)}>
+                    Plan it again
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={anyBusy}
+                    aria-label={`Snooze ${SNOOZE_DAYS} days: ${item.goal_text}`}
+                    onClick={() => hideGoal(item, 'snooze')}
+                  >
+                    Snooze {SNOOZE_DAYS} days
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={anyBusy}
+                    aria-label={`Dismiss: ${item.goal_text}`}
+                    onClick={() => hideGoal(item, 'dismiss')}
+                  >
+                    Dismiss
+                  </button>
+                </span>
               )}
             </li>
           ))}
         </ul>
       )}
       <NoticeView notice={notice} />
+      <NoticeView notice={hide.notice} />
     </Panel>
   )
 }

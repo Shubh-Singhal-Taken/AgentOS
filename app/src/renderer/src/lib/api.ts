@@ -5,6 +5,7 @@ import type {
   Approval,
   ApprovalStatus,
   AuditEvent,
+  AuditFilters,
   ChainCheck,
   Connector,
   DecisionRequest,
@@ -14,15 +15,21 @@ import type {
   LlmStatus,
   MemoryItem,
   MemoryType,
+  MemoryUsage,
+  MemoryVersion,
+  PolicyVersion,
   Profile,
   Recommendation,
   RiskTier,
   Role,
   Run,
+  RunMemoryUse,
   RunRating,
   RunStatus,
   SettingsChange,
   SettingsData,
+  TeamMember,
+  TeamMemberInput,
   ToolInfo
 } from '../../../shared/api'
 
@@ -31,6 +38,18 @@ const ACTIVE_PROFILE_KEY = 'agentos.activeProfile'
 function call<T>(method: HttpMethod, path: string, body?: unknown, profileId?: string): Promise<ApiResult<T>> {
   const request: ApiRequest = { method, path, body, profileId }
   return window.agentos.api<T>(request)
+}
+
+/** The query string for audit filters. Empty filters are left out; the backend bounds every value again. */
+export function auditQuery(filters: AuditFilters): string {
+  const params = new URLSearchParams()
+  if (filters.runId) params.set('run_id', filters.runId)
+  if (filters.eventType?.trim()) params.set('event_type', filters.eventType.trim())
+  if (filters.actor?.trim()) params.set('actor', filters.actor.trim())
+  if (filters.outcome?.trim()) params.set('outcome', filters.outcome.trim())
+  if (filters.text?.trim()) params.set('q', filters.text.trim().slice(0, 100))
+  params.set('limit', String(filters.limit ?? 200))
+  return params.toString().replace(/\+/g, '%20')
 }
 
 export const api = {
@@ -86,6 +105,48 @@ export const api = {
       undefined,
       profileId
     ),
+  /** Audit events filtered by the backend (bounded and parameterised), so the app never loads the whole log. */
+  auditFiltered: (profileId: string, filters: AuditFilters) =>
+    call<AuditEvent[]>('GET', `/api/audit?${auditQuery(filters)}`, undefined, profileId),
+  deleteRun: (profileId: string, runId: string) =>
+    call<{ run_id: string; removed: Record<string, number> }>('DELETE', `/api/runs/${runId}`, undefined, profileId),
+  runMemory: (profileId: string, runId: string) =>
+    call<RunMemoryUse[]>('GET', `/api/runs/${runId}/memory`, undefined, profileId),
+  /** A new request with the identical payload for an expired one. It never approves; approving still needs decide. */
+  requestAgain: (profileId: string, approvalId: string) =>
+    call<Approval>('POST', `/api/approvals/${approvalId}/request-again`, undefined, profileId),
+  dismissRecommendation: (profileId: string, goalKey: string) =>
+    call<Recommendation[]>('POST', `/api/recommendations/${goalKey}/dismiss`, undefined, profileId),
+  snoozeRecommendation: (profileId: string, goalKey: string, days = 7) =>
+    call<Recommendation[]>('POST', `/api/recommendations/${goalKey}/snooze`, { days }, profileId),
+  confirmSuggestion: (profileId: string, itemId: string) =>
+    call<MemoryItem>('POST', `/api/memory/${itemId}/confirm`, undefined, profileId),
+  dismissSuggestion: (profileId: string, itemId: string) =>
+    call<{ dismissed: string }>('POST', `/api/memory/${itemId}/dismiss`, undefined, profileId),
+  memoryHistory: (profileId: string, itemId: string) =>
+    call<{ item: MemoryItem; versions: MemoryVersion[] }>('GET', `/api/memory/${itemId}/history`, undefined, profileId),
+  restoreMemory: (profileId: string, itemId: string, versionId: string) =>
+    call<MemoryItem>('POST', `/api/memory/${itemId}/restore/${versionId}`, undefined, profileId),
+  memoryUsage: (profileId: string, itemId: string) =>
+    call<MemoryUsage[]>('GET', `/api/memory/${itemId}/usage`, undefined, profileId),
+  team: (profileId: string) => call<TeamMember[]>('GET', '/api/team', undefined, profileId),
+  addTeamMember: (profileId: string, member: TeamMemberInput) =>
+    call<TeamMember>('POST', '/api/team', member, profileId),
+  editTeamMember: (profileId: string, memberId: string, member: TeamMemberInput) =>
+    call<TeamMember>('POST', `/api/team/${memberId}`, member, profileId),
+  removeTeamMember: (profileId: string, memberId: string) =>
+    call<{ deleted: string }>('DELETE', `/api/team/${memberId}`, undefined, profileId),
+  policyHistory: (profileId: string) =>
+    call<PolicyVersion[]>('GET', '/api/settings/policy/history', undefined, profileId),
+  restorePolicy: (profileId: string, version: number) =>
+    call<SettingsChange>('POST', `/api/settings/policy/restore/${version}`, undefined, profileId),
+  deleteProfile: (profileId: string, targetId: string, confirmName: string) =>
+    call<{ profile_id: string; profiles: Profile[] }>(
+      'DELETE',
+      `/api/profiles/${targetId}`,
+      { confirm_name: confirmName },
+      profileId
+    ),
   verifyAudit: (profileId: string) => call<ChainCheck>('POST', '/api/audit/verify', undefined, profileId),
   runRating: (profileId: string, runId: string) =>
     call<RunRating | null>('GET', `/api/runs/${runId}/feedback`, undefined, profileId),
@@ -97,7 +158,7 @@ export const api = {
     if (type) params.set('type', type)
     if (query.trim()) params.set('q', query.trim())
     const search = params.toString()
-    return call<{ items: MemoryItem[]; types: MemoryType[]; search_mode: 'keyword' | 'hybrid' | null }>(
+    return call<{ items: MemoryItem[]; types: MemoryType[]; search_mode: 'keyword' | 'hybrid' | null; suggestions?: MemoryItem[] }>(
       'GET',
       search ? `/api/memory?${search}` : '/api/memory',
       undefined,

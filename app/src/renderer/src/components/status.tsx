@@ -15,6 +15,7 @@ const RUN: Record<RunStatus, Look> = {
   PLANNING: { label: 'Planning', tone: 'running', icon: 'bolt' },
   CLARIFYING: { label: 'Needs an answer', tone: 'awaiting', icon: 'info' },
   PLAN_READY: { label: 'Plan ready', tone: 'pending', icon: 'eye' },
+  QUEUED: { label: 'Queued: waiting for a free slot', tone: 'pending', icon: 'clock' },
   RUNNING: { label: 'Running', tone: 'running', icon: 'bolt' },
   WAITING_FOR_APPROVAL: { label: 'Waiting for approval', tone: 'awaiting', icon: 'approvals' },
   RETRYING: { label: 'Retrying', tone: 'awaiting', icon: 'clock' },
