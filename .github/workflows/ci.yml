@@ -63,6 +63,10 @@ jobs:
       - name: Run TypeScript typecheck
         run: npm run typecheck
 
+      # Component and main-process unit tests (Vitest + jsdom). Catches dependency bumps that break the test runner.
+      - name: Run frontend unit tests
+        run: npm test
+
       - name: Build Electron bundles
         run: npm run build
 
