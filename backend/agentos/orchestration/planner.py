@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from agentos.audit import AuditLog
 from agentos.catalog import Catalog, ToolSpec
 from agentos.db import Database, utc_now
-from agentos.governance import Policy
+from agentos.governance import FINANCIAL_REFUSAL, Policy, financial_action
 from agentos.memory_store import MemoryStore
 from agentos.orchestration.goal import (GoalInterpretation, InterpretationInvalid, InterpretationRequest, InterpreterFactory,
                                        validate_interpretation)
@@ -24,6 +24,7 @@ from agentos.orchestration.plan import PlanDraft, PlanValidation, validate_plan
 from agentos.orchestration.replanning import ReplanView
 from agentos.orchestration.resources import BudgetSettings, ResourceLedger, ResourceLimit, ResourceView
 from agentos.orchestration.states import RunStatus, check_transition
+from agentos.privacy import SUMMARY_CHARS, excerpt, text_fields
 from agentos.profiles import Profile
 
 GOAL_MAX_CHARS = 2000
@@ -204,6 +205,7 @@ class PlanningService:
             raise PlanningError("validation", "Enter a goal first.")
         if len(goal_text) > GOAL_MAX_CHARS:
             raise PlanningError("validation", f"A goal can be at most {GOAL_MAX_CHARS} characters.")
+        self._refuse_financial(profile, goal, "goal")
         run_id, now = uuid.uuid4().hex, utc_now()
         self.db.execute(
             "INSERT INTO runs (run_id, profile_id, goal_text, status, created_at, updated_at, "
@@ -211,7 +213,7 @@ class PlanningService:
             (run_id, profile.profile_id, goal, RunStatus.CREATED.value, now, now,
              self.budgets.active_time_limit_seconds, self.budgets.tool_call_limit, self.budgets.token_budget),
         )
-        self.audit.append("run.created", actor=_actor(profile), payload={"goal": goal}, run_id=run_id,
+        self.audit.append("run.created", actor=_actor(profile), payload=text_fields("goal", goal), run_id=run_id,
                           profile_id=profile.profile_id)
         return self._plan(run_id, profile)
 
@@ -219,6 +221,7 @@ class PlanningService:
         text = answer.strip()
         if not text or len(text) > ANSWER_MAX_CHARS:
             raise PlanningError("validation", f"An answer must be 1 to {ANSWER_MAX_CHARS} characters.")
+        self._refuse_financial(profile, text, "answer", run_id)
         with self.db.transaction():  # check, record and move together, so a second answer cannot slip in
             run = self._require(run_id)
             self._check_owner(profile, run)
@@ -231,9 +234,19 @@ class PlanningService:
             )
             self.audit.append("clarification.answered", actor=_actor(profile), run_id=run_id,
                               profile_id=profile.profile_id,
-                              payload={"question": run.clarifying_question, "answer": text})
+                              payload={**text_fields("question", run.clarifying_question), **text_fields("answer", text)})
             self.move(run_id, RunStatus.PLANNING, _actor(profile))
         return self._plan(run_id, profile, move_to_planning=False)
+
+    def _refuse_financial(self, profile: Profile, text: str, field: str, run_id: str | None = None) -> None:
+        """Refuse a goal or answer that directly asks for a payment, transfer, purchase or trade, before any model sees
+        it. The refusal is audited with an excerpt only."""
+        kind = financial_action(text)
+        if kind is None:
+            return
+        self.audit.append("policy.financial_blocked", actor=_actor(profile), run_id=run_id,
+                          profile_id=profile.profile_id, payload={"kind": kind, **text_fields(field, text)})
+        raise PlanningError("policy_denied", FINANCIAL_REFUSAL)
 
     def recover_interrupted(self) -> int:
         """At start-up, fail runs left in CREATED or PLANNING by a crash or shutdown. Returns how many."""
@@ -400,7 +413,7 @@ class PlanningService:
         self.db.execute("UPDATE runs SET pending_question = ?, summary = ?, updated_at = ? WHERE run_id = ?",
                         (result.clarifying_question, result.summary, utc_now(), run_id))
         self.audit.append("clarification.requested", actor=SUPERVISOR, run_id=run_id,
-                          payload={"question": result.clarifying_question})
+                          payload=text_fields("question", result.clarifying_question))
         self.move(run_id, RunStatus.CLARIFYING, SUPERVISOR)
         return self._require(run_id)
 
@@ -418,7 +431,7 @@ class PlanningService:
             conn.execute("UPDATE runs SET summary = ?, errors_json = '[]', error_class = NULL WHERE run_id = ?",
                          (result.summary, run_id))
         self.audit.append("plan.validated", actor=SUPERVISOR, run_id=run_id, payload={
-            "summary": result.summary,
+            "summary": excerpt(result.summary, SUMMARY_CHARS),
             "steps": [{"key": s.key, "agent": s.agent, "tool": s.tool, "risk_tier": s.risk_tier.value,
                        "requires_approval": s.requires_approval} for s in result.steps],
         })

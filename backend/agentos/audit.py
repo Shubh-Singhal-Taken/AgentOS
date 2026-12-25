@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agentos.db import Database, utc_now
+from agentos.secret_scan import redact_secrets
 
 GENESIS_HASH = "0" * 64
 REDACTED = "[redacted]"
@@ -30,13 +31,23 @@ def _is_sensitive(key: object) -> bool:
 
 
 def redact(value: Any) -> Any:
-    """Return a copy with the values of sensitive keys replaced. The input is never modified.
-    Secrets typed into free text (for example inside a goal) cannot be detected here."""
+    """Return a copy with the values of sensitive keys replaced and secret-looking text (keys, tokens, passwords typed
+    into a goal or an error) masked in every string. The input is never modified."""
     if isinstance(value, dict):
         return {k: REDACTED if _is_sensitive(k) else redact(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
         return [redact(v) for v in value]
+    if isinstance(value, str):
+        return redact_secrets(value)
     return value
+
+
+def _like_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _like_prefix(text: str) -> str:
+    return f"{_like_escape(text)}%"
 
 
 def canonical_json(value: Any) -> str:
@@ -112,11 +123,32 @@ class AuditLog:
             )
         return AuditEvent(cursor.lastrowid or 0, event_id, ts, actor, profile_id, run_id, event_type, clean, prev_hash, digest)
 
-    def list(self, *, run_id: str | None = None, limit: int = DEFAULT_LIST_LIMIT) -> list[AuditEvent]:
-        if run_id is None:
-            rows = self.db.query("SELECT * FROM audit_events ORDER BY seq DESC LIMIT ?", (limit,))
-        else:
-            rows = self.db.query("SELECT * FROM audit_events WHERE run_id = ? ORDER BY seq DESC LIMIT ?", (run_id, limit))
+    def list(self, *, run_id: str | None = None, limit: int = DEFAULT_LIST_LIMIT, event_type: str | None = None,
+             actor: str | None = None, outcome: str | None = None, text: str | None = None) -> list[AuditEvent]:
+        """The newest matching events, oldest first. Every filter is optional and bound as a parameter.
+        event_type and actor match a prefix ("approval." or "agent:"); outcome matches the payload's status or
+        decision, case-insensitively; text matches the event type or payload."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(run_id)
+        if event_type:
+            clauses.append("event_type LIKE ? ESCAPE '\\'")
+            params.append(_like_prefix(event_type))
+        if actor:
+            clauses.append("actor LIKE ? ESCAPE '\\'")
+            params.append(_like_prefix(actor))
+        if outcome:
+            clauses.append("lower(COALESCE(json_extract(payload_json, '$.status'), "
+                           "json_extract(payload_json, '$.decision'), '')) = lower(?)")
+            params.append(outcome)
+        if text:
+            clauses.append("(event_type LIKE ? ESCAPE '\\' OR payload_json LIKE ? ESCAPE '\\')")
+            pattern = f"%{_like_escape(text)}%"
+            params.extend([pattern, pattern])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.db.query(f"SELECT * FROM audit_events {where} ORDER BY seq DESC LIMIT ?", (*params, limit))
         return [_from_row(r) for r in reversed(rows)]
 
     def verify(self) -> ChainCheck:

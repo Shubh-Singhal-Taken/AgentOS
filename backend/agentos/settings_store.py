@@ -82,9 +82,36 @@ def validated_policy(catalog: Catalog, overrides: Mapping[str, str], expiry_minu
     return Policy(overrides=tuple(sorted(kept)), approval_expiry_minutes=expiry_minutes)
 
 
-def save_policy(db: Database, policy: Policy) -> None:
-    _write(db, POLICY_KEY, {"overrides": {tool: tier.value for tool, tier in policy.overrides},
-                            "approval_expiry_minutes": policy.approval_expiry_minutes})
+def save_policy(db: Database, policy: Policy, changed_by: str | None = None,
+                restored_from: int | None = None) -> int:
+    """Make this the current policy and record it as a new version, in one transaction. Returns the version."""
+    value = policy.to_dict()
+    with db.transaction():
+        _write(db, POLICY_KEY, value)
+        cursor = db.execute("INSERT INTO policy_versions (policy_json, changed_by, changed_at, restored_from)"
+                            " VALUES (?, ?, ?, ?)", (json.dumps(value), changed_by, utc_now(), restored_from))
+    return int(cursor.lastrowid or 0)
+
+
+def _version_dict(row: Any) -> dict[str, Any]:
+    return {"version": row["version"], "policy": json.loads(row["policy_json"]), "changed_by": row["changed_by"],
+            "changed_at": row["changed_at"], "restored_from": row["restored_from"]}
+
+
+def policy_history(db: Database, limit: int = 50) -> list[dict[str, Any]]:
+    """Saved policy versions, newest first."""
+    rows = db.query("SELECT * FROM policy_versions ORDER BY version DESC LIMIT ?", (limit,))
+    return [_version_dict(r) for r in rows]
+
+
+def policy_version(db: Database, version: int) -> dict[str, Any] | None:
+    row = db.query_one("SELECT * FROM policy_versions WHERE version = ?", (version,))
+    return _version_dict(row) if row else None
+
+
+def current_policy_version(db: Database) -> int | None:
+    row = db.query_one("SELECT MAX(version) AS v FROM policy_versions")
+    return int(row["v"]) if row and row["v"] is not None else None
 
 
 def load_llm_settings(db: Database) -> LlmSettings:

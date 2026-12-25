@@ -286,4 +286,28 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX idx_team_profile ON team_members(profile_id, name);
         """,
     ),
+    (
+        11,
+        """
+        -- W07: every saved governance policy, kept as an append-only history. The current policy stays in settings;
+        -- the existing one becomes version 1. changed_by has no foreign key so history outlives a deleted profile.
+        CREATE TABLE policy_versions (
+            version       INTEGER PRIMARY KEY AUTOINCREMENT,
+            policy_json   TEXT NOT NULL,
+            changed_by    TEXT,
+            changed_at    TEXT NOT NULL,
+            restored_from INTEGER
+        );
+        INSERT INTO policy_versions (policy_json, changed_by, changed_at)
+            SELECT value_json, NULL, updated_at FROM settings WHERE key = 'governance.policy';
+        CREATE TRIGGER policy_versions_no_update BEFORE UPDATE ON policy_versions
+        BEGIN
+            SELECT RAISE(ABORT, 'policy_versions is append-only');
+        END;
+        CREATE TRIGGER policy_versions_no_delete BEFORE DELETE ON policy_versions
+        BEGIN
+            SELECT RAISE(ABORT, 'policy_versions is append-only');
+        END;
+        """,
+    ),
 ]

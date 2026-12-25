@@ -17,10 +17,12 @@ from agentos.api import RUN_ID_PATTERN, Acting, ApiError, Services, _connections
 from agentos.governance import Role
 from agentos.orchestration.resources import BudgetSettings
 from agentos.llm.providers import DEFAULT_MODELS, KEY_NAMES, LABELS, PROVIDERS
+from agentos.privacy import delete_profile
 from agentos.profiles import Profile
 from agentos.services import AppServices
 from agentos.settings_store import (MAX_EXPIRY_MINUTES, MIN_EXPIRY_MINUTES, forget_llm, load_llm_settings, save_llm,
                                     save_policy, stored_llm, validated_llm, validated_policy)
+from agentos.settings_store import current_policy_version, policy_history, policy_version
 from agentos.settings_store import load_budgets, save_budgets, validated_budgets
 from agentos.tools.base import ToolError
 from agentos.tools.files import FileScope, PathGuard
@@ -69,6 +71,10 @@ class RoleBody(BaseModel):
     role: Role
 
 
+class DeleteProfileBody(BaseModel):
+    confirm_name: str = Field(min_length=1, max_length=60)
+
+
 class ResourceBody(BaseModel):
     active_time_limit_seconds: int = Field(gt=0, le=86_400)
     tool_call_limit: int = Field(gt=0, le=10_000)
@@ -92,7 +98,7 @@ def _key_source(services: AppServices, name: str) -> str | None:
 
 def _policy_data(services: AppServices) -> dict[str, Any]:
     policy = services.current_policy
-    return {"approval_expiry_minutes": policy.approval_expiry_minutes, "min_expiry_minutes": MIN_EXPIRY_MINUTES,
+    return {"version": current_policy_version(services.db), "approval_expiry_minutes": policy.approval_expiry_minutes, "min_expiry_minutes": MIN_EXPIRY_MINUTES,
             "max_expiry_minutes": MAX_EXPIRY_MINUTES,
             "tools": [{"name": spec.name, "connector": spec.connector, "description": spec.description,
                        "default": spec.risk.value, "effective": policy.effective_tier(spec.name, spec.risk).value}
@@ -240,9 +246,9 @@ def set_policy(body: PolicyBody, services: Services, acting: Acting) -> JSONResp
         policy = validated_policy(services.catalog, body.overrides, body.approval_expiry_minutes)
     except ValueError as exc:
         raise ApiError(422, "validation", str(exc)) from exc
-    save_policy(services.db, policy)
+    version = save_policy(services.db, policy, changed_by=acting.profile_id)
     services.apply_policy(policy)
-    return _changed(services, acting, "settings.policy_changed",
+    return _changed(services, acting, "settings.policy_changed", version=version,
                     overrides={tool: tier.value for tool, tier in policy.overrides},
                     approval_expiry_minutes=policy.approval_expiry_minutes)
 
@@ -276,3 +282,51 @@ def set_resources(body: ResourceBody, services: Services, acting: Acting) -> JSO
     save_budgets(services.db, budgets)
     services.apply_budgets(budgets)
     return _changed(services, acting, "settings.resources_changed", **budgets.to_dict())
+
+
+@settings_router.get("/settings/policy/history")
+def get_policy_history(services: Services, acting: Acting) -> JSONResponse:
+    """Every saved policy, newest first. Everyone can look; only an Admin can change or restore."""
+    return ok(policy_history(services.db))
+
+
+@settings_router.post("/settings/policy/restore/{version}")
+def restore_policy(version: Annotated[int, PathParam(ge=1, le=1_000_000)], services: Services,
+                   acting: Acting) -> JSONResponse:
+    """Make an earlier policy current again, as a new version. It is validated against today's catalog, so a restore
+    can never lower a tool below its default tier."""
+    _admin(acting)
+    saved = policy_version(services.db, version)
+    if saved is None:
+        raise ApiError(404, "not_found", "No policy version with that number.")
+    stored = saved["policy"]
+    try:
+        policy = validated_policy(services.catalog, stored.get("overrides") or {},
+                                  int(stored.get("approval_expiry_minutes", 15)))
+    except (TypeError, ValueError) as exc:
+        raise ApiError(409, "conflict", f"Version {version} cannot be restored: {exc}") from exc
+    new_version = save_policy(services.db, policy, changed_by=acting.profile_id, restored_from=version)
+    services.apply_policy(policy)
+    return _changed(services, acting, "settings.policy_restored", version=new_version, restored_from=version)
+
+
+@settings_router.delete("/profiles/{profile_id}")
+def remove_profile(profile_id: ProfileId, body: DeleteProfileBody, services: Services, acting: Acting) -> JSONResponse:
+    """Admin only: delete a profile with its runs, memory, team and recommendations. The person's display name must be
+    typed to confirm. The last Admin cannot be deleted; nothing belonging to another profile is touched."""
+    _admin(acting)
+    target = services.profiles.get(profile_id)
+    if target is None:
+        raise ApiError(404, "not_found", "No profile with that ID.")
+    if body.confirm_name.strip() != target.display_name:
+        raise ApiError(422, "validation", "Type the profile's name exactly to confirm deleting it.")
+    try:
+        counts = delete_profile(services.db, profile_id)
+    except LookupError as exc:
+        raise ApiError(404, "not_found", "No profile with that ID.") from exc
+    except ValueError as exc:
+        raise ApiError(409, "conflict", str(exc)) from exc
+    services.audit.append("profile.deleted", actor=f"profile:{acting.profile_id}", profile_id=profile_id,
+                          payload={"role": target.role.value, "removed": counts})
+    return ok({"profile_id": profile_id, "removed": counts,
+               "profiles": [p.to_dict() for p in services.profiles.list()]})

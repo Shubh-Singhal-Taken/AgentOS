@@ -24,6 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from agentos.privacy import SUMMARY_CHARS, excerpt
 from agentos.audit import AuditLog
 from agentos.catalog import Catalog, ToolSpec
 from agentos.db import Database, utc_now
@@ -889,7 +890,8 @@ class ExecutionEngine:
         self.db.execute("UPDATE runs SET final_report_json = ?, finished_at = ?, updated_at = ? WHERE run_id = ?",
                         (json.dumps(report, default=str), now, now, run_id))
         self.audit.append("run.finished", actor=SUPERVISOR, run_id=run_id,
-                          payload={"status": status.value, "headline": report["headline"], "counts": report["counts"]})
+                          payload={"status": status.value, "headline": excerpt(report["headline"], SUMMARY_CHARS),
+                                   "counts": report["counts"]})
         if status in (RunStatus.SUCCEEDED, RunStatus.PARTIALLY_SUCCEEDED):
             self._remember_episode(run, status, report)
 
@@ -1255,7 +1257,7 @@ class ExecutionEngine:
         run_id, key = ctx.run.run_id, ctx.step.key
         self._set_step(run_id, key, RETRYING, summary=f"Retrying: {err.message}")
         self.audit.append("step.retrying", actor=ctx.actor, run_id=run_id,
-                          payload={"step": key, "error": err.message, "delay_s": delay})
+                          payload={"step": key, "error": excerpt(err.message, SUMMARY_CHARS), "delay_s": delay})
         time.sleep(delay)
         if self._require_run(run_id).status is RunStatus.CANCELLED:
             raise StepFailure("cancelled", "The run was cancelled before the retry.", CANCELLED)
@@ -1325,9 +1327,10 @@ class ExecutionEngine:
             " finished_at = ? WHERE run_id = ? AND step_key = ?",
             (status, result_json, shown, verification, json.dumps(error_dict) if error_dict else None, utc_now(),
              run_id, step.key))
+        audit_error = {**error_dict, "message": excerpt(error_dict["message"], SUMMARY_CHARS)} if error_dict else None
         self.audit.append("step.finished", actor=f"agent:{step.agent}", run_id=run_id, payload={
-            "step": step.key, "tool": step.tool, "status": status, "summary": shown, "verification": verification,
-            "error": error_dict})
+            "step": step.key, "tool": step.tool, "status": status, "summary": excerpt(shown, SUMMARY_CHARS),
+            "verification": excerpt(verification, SUMMARY_CHARS), "error": audit_error})
 
     def _fail(self, run_id: str, key: str, failure: StepFailure) -> None:
         step = self._step(run_id, key)

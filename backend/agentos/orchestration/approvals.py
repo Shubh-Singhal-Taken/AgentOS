@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agentos.privacy import args_summary
 from agentos.audit import AuditLog, canonical_json
 from agentos.db import Database
 from agentos.governance import DEFAULT_APPROVAL_EXPIRY_MINUTES
@@ -156,7 +157,7 @@ class ApprovalService:
             )
             self.audit.append("approval.requested", actor=actor, run_id=run_id, payload={
                 "approval_id": approval_id, "step": step_key, "tool": payload.get("tool"), "payload_hash": digest,
-                "args": payload.get("args"), "edited_from": edited_from, "reissued_from": reissued_from,
+                "args": args_summary(payload.get("args")), "edited_from": edited_from, "reissued_from": reissued_from,
                 "expires_at": _iso(now + self.expiry)})
         view = self.get(approval_id)
         if view is None:  # the insert above committed, so this means the database is broken

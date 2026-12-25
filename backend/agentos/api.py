@@ -15,6 +15,7 @@ from agentos.governance import Role
 from agentos.orchestration.approvals import ApprovalError, ApprovalView
 from agentos.orchestration.plan import STEP_KEY_PATTERN
 from agentos.orchestration.planner import PlanningError, RunView
+from agentos.privacy import delete_run
 from agentos.profiles import Profile
 from agentos.services import AppServices
 from agentos.tools.base import ToolError
@@ -34,7 +35,8 @@ RUN_ID_PATTERN = r"^[0-9a-f]{32}$"
 HASH_PATTERN = r"^[0-9a-f]{64}$"
 MAX_AUDIT_LIMIT = 500
 
-PLANNING_STATUS = {"validation": 422, "forbidden": 403, "conflict": 409, "not_found": 404, "not_connected": 409}
+PLANNING_STATUS = {"validation": 422, "forbidden": 403, "conflict": 409, "not_found": 404, "not_connected": 409,
+                   "policy_denied": 403}
 APPROVAL_STATUS = {"validation": 422, "forbidden": 403, "conflict": 409, "not_found": 404, "expired": 409,
                    "confirmation_required": 428}
 
@@ -207,6 +209,24 @@ def cancel_run(run_id: RunId, services: Services, acting: Acting) -> JSONRespons
     return ok(run_data(services, run))
 
 
+@router.delete("/runs/{run_id}")
+def remove_run(run_id: RunId, services: Services, acting: Acting) -> JSONResponse:
+    """Delete one of your own finished runs with its plan, approvals, tool calls and derived memory. Its audit events
+    stay (the chain is append-only) and hold only excerpts and metadata."""
+    run = _visible_run(services, acting, run_id)
+    if run.profile_id != acting.profile_id:
+        raise ApiError(403, "forbidden", "Only the person who ran this goal can delete it.")
+    try:
+        counts = delete_run(services.db, run_id)
+    except LookupError as exc:
+        raise ApiError(404, "not_found", "No run with that ID.") from exc
+    except ValueError as exc:
+        raise ApiError(409, "conflict", str(exc)) from exc
+    services.audit.append("run.deleted", actor=f"profile:{acting.profile_id}", run_id=run_id,
+                          profile_id=acting.profile_id, payload={"removed": counts})
+    return ok({"run_id": run_id, "removed": counts})
+
+
 @router.post("/runs/{run_id}/steps/{step_key}/retry")
 def retry_step(run_id: RunId, step_key: Annotated[str, Path(pattern=STEP_KEY_PATTERN)],
                services: Services, acting: Acting) -> JSONResponse:
@@ -230,13 +250,19 @@ def answer_clarification(run_id: RunId, body: Answer, services: Services, acting
 @router.get("/audit")
 def list_audit(services: Services, acting: Acting,
                run_id: Annotated[str | None, Query(pattern=RUN_ID_PATTERN)] = None,
-               limit: Annotated[int, Query(ge=1, le=MAX_AUDIT_LIMIT)] = 200) -> JSONResponse:
+               limit: Annotated[int, Query(ge=1, le=MAX_AUDIT_LIMIT)] = 200,
+               event_type: Annotated[str | None, Query(pattern=r"^[a-z_.]{1,60}$")] = None,
+               actor: Annotated[str | None, Query(pattern=r"^[a-z_:0-9]{1,80}$")] = None,
+               outcome: Annotated[str | None, Query(pattern=r"^[A-Za-z_]{1,30}$")] = None,
+               q: Annotated[str | None, Query(min_length=1, max_length=100)] = None) -> JSONResponse:
     sees_everything = acting.role.can_manage or not acting.role.can_run_tools
     if not sees_everything:
         run = services.planning.get_run(run_id) if run_id else None
         if run is None or run.profile_id != acting.profile_id:
             raise ApiError(403, "forbidden", "Members can view the audit trail of their own runs.")
-    return ok([e.to_dict() for e in services.audit.list(run_id=run_id, limit=limit)])
+    events = services.audit.list(run_id=run_id, limit=limit, event_type=event_type, actor=actor, outcome=outcome,
+                                 text=q)
+    return ok([e.to_dict() for e in events])
 
 
 @router.post("/audit/verify")
