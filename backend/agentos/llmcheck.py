@@ -32,7 +32,8 @@ def list_models(base_url: str, key: str, transport: httpx.BaseTransport | None =
     with httpx.Client(transport=transport, timeout=LIST_TIMEOUT_S) as client:
         response = client.get(f"{base_url}/models", headers={"Authorization": f"Bearer {key}"})
     response.raise_for_status()
-    entries: list[Any] = response.json().get("data", [])
+    data = response.json().get("data")
+    entries: list[Any] = data if isinstance(data, list) else []  # some endpoints answer {"data": null} for no models
     return sorted(str(entry["id"]) for entry in entries if isinstance(entry, dict) and entry.get("id"))
 
 

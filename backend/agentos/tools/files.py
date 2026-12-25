@@ -41,6 +41,9 @@ MAX_INCLUDED_TEXTS = 5
 MAX_INCLUDED_CHARS = 8_000
 INDEX_OVERFETCH = 3
 MAX_TERMS = 6
+NAMED_FOLDER_DEPTH = 4  # how deep a folder given by name is looked for below each allowed folder
+NAMED_FOLDER_VISITS = 2000
+NAMED_FOLDER_LIMIT = 5
 DRIVE_FIXED = 3
 ERROR_NOT_SAME_DEVICE = 17  # Windows: rename across drives
 HIDDEN_OR_SYSTEM = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
@@ -194,6 +197,33 @@ def _content_terms(path: Path, wanted: list[str]) -> set[str]:
     except OSError:
         return set()
     return {t for t in wanted if t in text}
+
+
+def _looks_like_path(text: str) -> bool:
+    stripped = text.strip()
+    return (os.path.isabs(stripped) or stripped.startswith(("~", ".")) or ":" in stripped
+            or "\\" in stripped or "/" in stripped)
+
+
+def _folders_named(guard: PathGuard, roots: tuple[Path, ...], name: str) -> tuple[Path, ...]:
+    """Allowed folders whose name equals `name` (case-insensitive), searched a few levels deep within fixed limits."""
+    wanted = " ".join(name.split()).casefold()
+    found: list[Path] = []
+    visited = 0
+    for root in roots:
+        if root.name.casefold() == wanted:
+            found.append(root)
+        for folder, dirs, _ in os.walk(root):
+            depth = len(Path(folder).relative_to(root).parts)
+            dirs[:] = [d for d in dirs if not d.startswith(".") and guard.allowed(Path(folder) / d)] \
+                if depth < NAMED_FOLDER_DEPTH else []
+            for d in dirs:
+                if d.casefold() == wanted:
+                    found.append(Path(folder) / d)
+            visited += 1
+            if visited >= NAMED_FOLDER_VISITS or len(found) >= NAMED_FOLDER_LIMIT:
+                return tuple(found[:NAMED_FOLDER_LIMIT])
+    return tuple(found[:NAMED_FOLDER_LIMIT])
 
 
 def _needed(terms: list[str]) -> int:
@@ -358,15 +388,26 @@ class FileTools:
                 continue
             hit["text"], hit["truncated"] = text[:MAX_INCLUDED_CHARS], len(text) > MAX_INCLUDED_CHARS
 
+    def _search_roots(self, guard: PathGuard, folder: str | None) -> tuple[tuple[Path, ...], str]:
+        """Where to search. A path is checked against the scope as before. A plain name ("Q3 notes", "Atlas notes"),
+        which models often copy from the goal, is matched to folders of that name inside the scope; if none exists,
+        every allowed folder is searched instead of failing. The scope is never widened."""
+        scope_roots = self._scope().roots()
+        if not folder:
+            return scope_roots, ""
+        if _looks_like_path(folder):
+            path = guard.check(folder)
+            if not path.is_dir():
+                raise ToolError("validation", f"{path} is not a folder.")
+            return (path,), ""
+        named = _folders_named(guard, scope_roots, folder)
+        if named:
+            return named, f", inside the folder named \u201c{folder.strip()}\u201d"
+        return scope_roots, f"; \u201c{folder.strip()}\u201d is not a folder path, so every allowed folder was searched"
+
     def search(self, args: FilesSearchArgs, context: ToolContext) -> ToolResult:
         guard = self._guard()
-        if args.folder:
-            folder = guard.check(args.folder)
-            if not folder.is_dir():
-                raise ToolError("validation", f"{folder} is not a folder.")
-            roots: tuple[Path, ...] = (folder,)
-        else:
-            roots = self._scope().roots()
+        roots, folder_note = self._search_roots(guard, args.folder)
         terms = _terms(args.query)
         method = "the Windows Search index"
         found: list[Path] = []
@@ -391,7 +432,8 @@ class FileTools:
         if args.include_text:
             self._with_text(hits)
         read_note = f", with the text of {min(len(hits), MAX_INCLUDED_TEXTS)}" if args.include_text and hits else ""
-        return ToolResult(hits, f"Found {len(hits)} file(s) matching \u201c{args.query}\u201d using {method}{read_note}.",
+        return ToolResult(hits, f"Found {len(hits)} file(s) matching \u201c{args.query}\u201d using {method}{read_note}"
+                                f"{folder_note}.",
                           verification="Each path was checked against the allowed scope.")
 
     def read(self, args: FilesPathArgs, context: ToolContext) -> ToolResult:
