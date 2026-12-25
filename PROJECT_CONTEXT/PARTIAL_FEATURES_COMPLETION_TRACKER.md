@@ -22,9 +22,9 @@ Original statuses below use the assignment and inspected baseline. W04 is **NOT_
 | W04 | Automatic Replanning and Self-Correction | NOT_STARTED | **TESTED** | Bounded persistent recovery, fresh approvals, migration 6 and 17 tests completed; no live replanner evidence. |
 | W05 | Execution Budgets and Reliability | PARTIALLY_IMPLEMENTED | **TESTED** | W05-A budgets/accounting/admission and W05-B idempotency, lost-response recovery, fresh-approval action retry and request-again both TESTED (migration 8); no live connector evidence. |
 | W06 | Automatic Memory and Adaptation | PARTIALLY_IMPLEMENTED | **TESTED** | Secret refusal, Episode memory, suggestions + confirm/dismiss, similarity de-dup, version history/restore, per-run usage provenance, team directory, semantic recurring goals, dismiss/snooze and successful-plan reuse (migrations 9-10); backend only, UI is W08; no live model evidence. |
-| W07 | Privacy and Security Completion | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | Existing controls preserved; no privacy/security expansion. |
-| W08 | Desktop UI Completion | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | No desktop/UI files changed by W01. |
-| W09 | Benchmark and Functional Reliability | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | No live benchmark or external-service test run. |
+| W07 | Privacy and Security Completion | PARTIALLY_IMPLEMENTED | **TESTED** | Audit minimisation (excerpt + length + SHA-256), wider free-text secret redaction, deterministic financial blocking, run and profile deletion, versioned policy with restore (migration 11), cross-profile/role authorization, prompt-injection, malformed-input and on-disk restart tests; backend only, delete/history UI is W08. |
+| W08 | Desktop UI Completion | PARTIALLY_IMPLEMENTED | **TESTED** | IPC allowlist + typed API for W05-W07 routes; QUEUED/limits/resources/replan history/memory used/delete run (Workspace), request-again (Approval Center), audit filters (backend-filtered), recommendation dismiss/snooze, memory suggestions/history/usage/team directory, policy history/restore and profile deletion; 77 component tests, typecheck, build and Electron smoke pass; not checked interactively by a person. |
+| W09 | Benchmark and Functional Reliability | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | Root causes fixed (file search given a folder name, over-planning rules, model-check crash); failure-injection, false-success and 100% (6/6 + policy-raised) approval-enforcement tests; memory retrieval measured. **Live benchmark not re-measured**: the configured cloud model returns 404 model_not_found, so the 2026-12-06 baseline stands. |
 
 ## W01 - AI Agents and Specialized Execution
 
@@ -544,3 +544,123 @@ From `D:/Projects/AgentOS/backend`: `uv run pytest -q` - **448 passed in 42.77s*
 - Recurring-goal grouping is greedy against each group's newest wording and scans the last 100 runs per request.
 - Team mention matching is by name or handle as a whole word; two members with the same first name are both recalled.
 - No UI yet for suggestions, history, usage, team or the new recommendation fields (W08).
+
+## W07 - Privacy and Security Completion (completed)
+
+### Status
+
+**W07 status: TESTED, not VERIFIED.** Every W07 task is implemented in the backend and covered by automated tests; the full backend suite is green. No live connector, live LLM or desktop UI evidence was gathered. Buttons for deleting runs/profiles and viewing policy history are W08 scope (the renderer IPC allowlist does not yet expose the new routes).
+
+### Implemented
+
+- **Audit minimisation** (`agentos/privacy.py`). Free text in audit events is replaced by an 80-character, secret-redacted excerpt plus its length and SHA-256 fingerprint: `run.created` goal, `clarification.requested`/`clarification.answered` question and answer, `policy.financial_blocked`. `approval.requested` arguments keep short values (channel, recipient, IDs) and reduce longer text (message bodies) to excerpt/length/fingerprint; the exact payload remains in the approvals table and bound by `payload_hash`. `step.finished` summary/verification/error message, `step.retrying` error and `run.finished` headline are bounded to 160 characters.
+- **Free-text secret redaction.** `AuditLog.append` now masks secret-looking text in every string value (not only sensitive key names). `secret_scan` adds Stripe keys, Slack and Discord webhooks, credentials in URLs, "password is ..." phrasing and payment card numbers (issuer prefix + Luhn check, so Slack timestamps and ordinary numbers are not redacted). The same detection already guards memory, team entries and Episode summaries.
+- **Deterministic financial blocking** (`governance.financial_action`). A goal or clarification answer that directly instructs a payment, transfer, purchase or trade is refused (HTTP 403 `policy_denied`) before any model sees it, with an audited `policy.financial_blocked` event. Matching is on the instruction at a sentence/clause start, so mentions ("email Alex asking them to pay the invoice", "send a payment reminder") are allowed. AgentOS still has no payment tools.
+- **Run deletion** `DELETE /api/runs/{run_id}` (owner only; 409 while CREATED/PLANNING/QUEUED/RUNNING/WAITING_FOR_APPROVAL/RETRYING). Removes plan steps, approvals, tool calls, replans, action attempts, memory usage, and memory derived from the run (Episode, rating, unconfirmed suggestions). Items the person confirmed are kept. Audit `run.deleted` carries row counts only.
+- **Profile deletion** `DELETE /api/profiles/{id}` (Admin only, body `{"confirm_name": <exact display name>}`). Removes the profile's runs (as above), memory (vectors and versions through triggers), memory usage, recommendation states and team directory. Refuses the last Admin and a profile with a run in progress. Approvals the profile decided on other profiles' runs keep their record with `decided_by` cleared. No other profile's data is touched. Audit `profile.deleted` carries role and counts.
+- **Versioned governance policy** (migration 11 `policy_versions`, append-only by trigger). Every save records a version with `changed_by`; the existing policy becomes version 1. `GET /api/settings/policy/history` (all roles), `POST /api/settings/policy/restore/{version}` (Admin; re-validated against today's catalog, so a restore can never lower a tier; recorded as a new version with `restored_from`). Settings now report the current `policy.version`.
+- **Authorization review.** A test drives 22 run, approval, memory, team, profile and policy routes as another Member and asserts a 4xx with nothing changed; integration connect/disconnect is Admin-only for Members and Auditors; Auditors can review but not submit, delete, change policy or write memory.
+- **Prompt-injection tests** for email (`gmail.read`), Slack, Discord and web (`web.fetch`) content: injected instructions reach the worker only inside its untrusted inputs, cannot add steps or call other tools, and even a model that obeys the injection only produces a post that waits for approval of its exact payload; rejecting it sends nothing.
+- **Malformed input**: 26 malformed requests (wrong types, oversized, invalid JSON, bad path/query parameters, unknown routes) all return a 4xx `{ok: false}` envelope, never a 500 or traceback.
+- **On-disk interrupted-process recovery**: a real database file left with a run in PLANNING and an action attempt `started` is reopened through the app start-up; the run is FAILED, the attempt becomes `uncertain` (never repeated), and the audit chain verifies.
+
+### Migration
+
+Migration 11: `policy_versions` + append-only triggers, seeded from the saved policy. Real on-disk v10 -> v11 test.
+
+### Files
+
+New: `backend/agentos/privacy.py`, `backend/tests/test_w07_privacy.py` (73 tests), `backend/tests/test_w07_injection.py` (13 tests). Modified: `backend/agentos/audit.py`, `secret_scan.py`, `governance.py`, `migrations.py`, `settings_store.py`, `api.py`, `api_settings.py`, `orchestration/planner.py`, `orchestration/approvals.py`, `orchestration/executor.py`.
+
+### Tests and results
+
+From `D:/Projects/AgentOS/backend`: `uv run pytest -q` - **534 passed in 35.44s** (448 after W06 + 86 W07: 73 privacy/security, 13 prompt-injection).
+
+### Limitations
+
+- Audit events written before this change still hold full goals and arguments; they cannot be edited without breaking the hash chain. Deleting a run removes its private rows but not those older audit payloads.
+- Financial blocking is pattern-based on English instructions; unusual phrasing or other languages can pass. There are still no payment tools, and every outbound action needs exact approval.
+- Secret detection is pattern-based; secrets with no recognisable shape are not found.
+- Profiles separate people sharing one Windows account; they are not a security boundary against someone who controls that account.
+
+## W08 - Desktop UI Completion (completed)
+
+### Status
+
+**W08 status: TESTED, not VERIFIED.** Typecheck, 77 component tests, the production build and the Electron smoke test pass. Nobody has clicked through the new screens interactively, and no accessibility audit with a screen reader was run.
+
+### Implemented
+
+- **Plumbing.** `app/src/main/ipc.ts` allowlist gains exactly the W05-W07 routes (run delete and memory used, request-again, recommendation dismiss/snooze, memory confirm/dismiss/history/usage/restore, team CRUD, policy history/restore, profile delete, resources settings) and bounded audit filter query parameters; approval decisions still go only through the native-confirmation channel. `shared/api.ts` types (QUEUED, replans, resources, limit reason, memory status/versions/usage, team, policy versions, recommendation key) and typed `lib/api.ts` methods. `isAllowed` exported for tests.
+- **Already present and kept:** global command bar (Ctrl/Cmd+K, existing tests), approval-notification deep links and highlight.
+- **Workspace:** QUEUED explanation (auto-start, still cancellable, polled while queued), limit-reached message per limit, resources panel (usage vs limits; tokens shown as "Not reported by the provider" when absent, never estimated), replan history with replaced/added step markers, "Memory used" panel (content, forgotten or hidden for non-owners), in-app "Delete run" confirmation for owners of non-busy runs.
+- **Approval Center:** "Request again" for the owner's expired requests (calls only request-again, never decide; new request highlighted), "Asked again" label; decided table and payload view moved into `ApprovalHistory.tsx` / `ApprovalPayload.tsx` unchanged in behaviour.
+- **Audit Logs:** filter bar (event type prefix, actor, outcome, debounced text, Clear) backed by the backend's parameterised filters (`GET /api/audit?event_type&actor&outcome&q`, added in W08 backend work with an injection-safe test); decision tree hidden while filtered.
+- **Dashboard:** recommendation Dismiss and Snooze 7 days (hidden for Auditors), grouping shown.
+- **Memory:** "Suggested by agents" panel with Confirm/Dismiss (owner only), per-item History with Restore and "Used in" provenance, Team directory with add/edit/remove, reports-to and hierarchy ordering.
+- **Settings & Governance:** policy version history with Admin Restore; Admin "Delete profile" with exact-name confirmation and backend error display.
+- Accessibility work in all new UI: labelled controls, real buttons with specific accessible names, role=status/alert announcements, focus return after cancel, no colour-only status.
+
+### Environment fix found during W08
+
+`npx vitest run` failed for every test file ("Vitest failed to find the current suite") after Dependabot PR #15 raised jsdom 31.0.1 -> 31.2.0; CI did not catch it because it never ran the frontend unit tests. jsdom is pinned to 31.0.1 (dev dependency, the previously working version) and CI now runs `npm test` after the typecheck.
+
+### Tests and results
+
+From `D:/Projects/AgentOS/app`: `npm run typecheck` clean; `npx vitest run` **11 files, 77 tests passed** (27 before + 50 new: Workspace 12, request-again 6, Memory suggestions/history 10, Team directory 6, Dashboard 4, Audit filters 4, Governance 8); `npm run build` passed; `npm run smoke` (with ELECTRON_RUN_AS_NODE cleared for that process) printed `SMOKE PASS: renderer shows "Backend connected"`.
+
+### Limitations
+
+- Not exercised by a person in the running app; layout of the new tables is unchecked visually.
+- Request-again ownership in the UI comes from the newest 100 runs; older expired requests do not show the button.
+- Renderer bundle is 828 kB (a Vite size warning that predates W08).
+
+## W09 - Benchmark and Functional Reliability (partially complete)
+
+### Status
+
+**W09 status: PARTIALLY_IMPLEMENTED.** Every code and test task is done and green; the unchanged live benchmark could not be re-measured because of an environmental blocker, so no benchmark target is claimed.
+
+### Benchmark root causes (from the 2026-12-06 run) and fixes
+
+| Cases | Root cause found in current code | Fix |
+|---|---|---|
+| 2-4 FAILED (find risks.md / launch-plan.md / team.md "in my Atlas notes/files") | The model copied "Atlas notes"/"Atlas files" into `files.search` `folder`; a non-path folder failed validation ("Use a full path"). Case 1 (no folder phrase) passed. Reproduced with the synthetic test data. | A folder given by name is matched to folders of that name inside the allowed scope, otherwise every allowed folder is searched with a note; real paths keep the same scope checks (outside scope still `forbidden`). Planner rule 11 tells the model to omit `folder` unless it has a full path. |
+| 11, 14, 18, 20 "unexpected tools" | Over-planning: `web.fetch` after `web.search`, `memory.search` when memory is already recalled, `slack.list_channels` before posting to a named channel, `calendar.freebusy` before an invite at an exact time. | Planner rule 10: fewest tools, with those four cases named. Assertions and dataset unchanged. Effect not measured live (see blocker). |
+| 10, 12, 13, 15-17, 19 "connect ..." | Connectors were not connected in the benchmark environment. | Environmental, not a product defect. |
+| Median planning 20.8 s | Includes the W02 interpretation call plus the planning call on a free cloud model. | Not changed; cannot be measured now. |
+
+### Reliability tests added (`backend/tests/test_w09_reliability.py`, 32 tests)
+
+- Injected read failures through the real engine: HTTP 429 every time, timeout every time, revoked credentials, malformed output, connector crash. **False successes: 0/5**; retries bounded (≤ 3 calls); downstream steps never succeed on missing data. A 429 that clears is retried once and succeeds; malformed output is not retried.
+- Actions whose result cannot be confirmed (verifier mismatch, lost response after send): never reported as done and never repeated (1 call).
+- **Approval enforcement: 6/6 high-impact catalog tools (+1 raised by policy) = 100%** never run before exact-payload approval; rejection runs nothing; approval without the native confirmation is refused. A guard test fails if a new high-impact tool is added without being measured.
+- Folder-name search regressions, planner rule presence, and the model-check crash.
+- Prompt injection (W07, 13 tests) and process interruption on a real file (W07) are part of the same failure-injection set.
+
+### Memory retrieval evaluation (`backend/scripts/memory_eval.py`, synthetic, in-memory)
+
+16 paraphrased questions over 16 synthetic memories, local fastembed model from `D:\dev-cache\fastembed`:
+
+| Mode | hit@1 | hit@3 | MRR | 1,000 items: median / max search |
+|---|---:|---:|---:|---|
+| Keyword only | 0.812 | 0.938 | 0.875 | 16.5 ms / 20.6 ms |
+| Hybrid (local model) | 0.938 | 0.938 | 0.938 | 129.1 ms / 170.1 ms (insert 1,000 with embeddings: 15.8 s) |
+
+Small synthetic set written for this evaluation; indicative only.
+
+### Live benchmark rerun: blocked (environmental)
+
+`uv run python scripts/benchmark.py` (unchanged) on 2026-12-25 returned `llm_unavailable` for all 20 cases in about 0.4 s each. Diagnosis without printing the key: the configured OpenAI-compatible endpoint (api.tokenrouter.com) answers `GET /models` with `{"data": null}` and `POST /chat/completions` with **404 `model_not_found`** for `deepseek/deepseek-v4.1-flash-1017-free` ("does not exist or is not available to this API key"). That run's file is kept outside the repo (session scratchpad); `docs/testing/BENCHMARK.md` keeps the 2026-12-06 baseline. The built-in `--llm-check` crashed on the null model list; fixed and tested.
+
+**Comparison with baseline: none possible.** Baseline remains 20/20 valid plans, 6/20 verified completions, 20.791 s median planning, approval gates unmeasured. Targets (20/20, ≥16/20, ≤8 s, 100 % approval enforcement, 0 false successes) are **not claimed** from a live run; approval enforcement 100 % and 0 false successes are shown only by the controlled engine tests above.
+
+### To finish W09
+
+Choose an available model (Settings > AI model) or restore access for the key, connect the synthetic Google, Slack and web-research test accounts, then run `uv run python scripts/benchmark.py` from `backend/`.
+
+## Final results (2026-12-25)
+
+- Backend: `uv run pytest -q` - **567 passed** (448 after W06; +86 W07; +1 audit filters; +32 W09).
+- Frontend: typecheck clean; **77 passed** (11 files); build passed; Electron smoke passed.
+
