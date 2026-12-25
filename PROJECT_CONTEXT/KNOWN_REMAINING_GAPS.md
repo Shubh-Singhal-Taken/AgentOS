@@ -6,9 +6,9 @@ Statuses follow the tracker: **TESTED** means automated tests only; nothing belo
 
 | Gap | Why | What unblocks it |
 |---|---|---|
-| Live benchmark not re-measured | The configured model `deepseek/deepseek-v4.1-flash-1017-free` on api.tokenrouter.com returns 404 `model_not_found` for this key, and the endpoint lists no models. | Pick an available model or provider in Settings > AI model, connect the synthetic test accounts, run `uv run python scripts/benchmark.py`. |
-| Benchmark targets (≥16/20 completions, ≤8 s median planning) | Unmeasured since 2026-12-06 (6/20, 20.8 s). Planner and file-search fixes are untested against a live model. | The rerun above. Latency also depends on the provider; two model calls (interpretation + planning) happen per goal. |
-| Live connector verification | Gmail, Calendar, Slack, Discord, GitHub and web research are only tested against fakes. Seven benchmark cases needed connections that were not present. | Connect test accounts and run the benchmark and the W-01 flow. |
+| Configured AI model is gone | `deepseek/deepseek-v4.1-flash-1017-free` on api.tokenrouter.com returns 404 `model_not_found` for this key. The app cannot plan until you choose another model. | Pick an available model or provider in Settings > AI model. |
+| Benchmark targets (≥16/20 completions, ≤8 s median planning) | Rerun 2026-12-25 with Claude Sonnet via a local CLI bridge: 20/20 valid, 9/20 completed (every case runnable here), 8.587 s median. 11 cases need unconnected test accounts. | Connect the synthetic Google, Slack and Tavily accounts, then rerun `uv run python scripts/benchmark.py` with the app's own model. |
+| Live connector verification | Gmail, Calendar, Slack, Discord, GitHub and web research are only tested against fakes. Eleven benchmark cases (10-20) needed connections that were not present. | Connect test accounts and run the benchmark and the W-01 flow. |
 
 ## Not verified
 

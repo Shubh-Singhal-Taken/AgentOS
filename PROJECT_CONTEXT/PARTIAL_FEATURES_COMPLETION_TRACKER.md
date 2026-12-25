@@ -24,7 +24,7 @@ Original statuses below use the assignment and inspected baseline. W04 is **NOT_
 | W06 | Automatic Memory and Adaptation | PARTIALLY_IMPLEMENTED | **TESTED** | Secret refusal, Episode memory, suggestions + confirm/dismiss, similarity de-dup, version history/restore, per-run usage provenance, team directory, semantic recurring goals, dismiss/snooze and successful-plan reuse (migrations 9-10); backend only, UI is W08; no live model evidence. |
 | W07 | Privacy and Security Completion | PARTIALLY_IMPLEMENTED | **TESTED** | Audit minimisation (excerpt + length + SHA-256), wider free-text secret redaction, deterministic financial blocking, run and profile deletion, versioned policy with restore (migration 11), cross-profile/role authorization, prompt-injection, malformed-input and on-disk restart tests; backend only, delete/history UI is W08. |
 | W08 | Desktop UI Completion | PARTIALLY_IMPLEMENTED | **TESTED** | IPC allowlist + typed API for W05-W07 routes; QUEUED/limits/resources/replan history/memory used/delete run (Workspace), request-again (Approval Center), audit filters (backend-filtered), recommendation dismiss/snooze, memory suggestions/history/usage/team directory, policy history/restore and profile deletion; 77 component tests, typecheck, build and Electron smoke pass; not checked interactively by a person. |
-| W09 | Benchmark and Functional Reliability | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | Root causes fixed (file search given a folder name, over-planning rules, model-check crash); failure-injection, false-success and 100% (6/6 + policy-raised) approval-enforcement tests; memory retrieval measured. **Live benchmark not re-measured**: the configured cloud model returns 404 model_not_found, so the 2026-12-06 baseline stands. |
+| W09 | Benchmark and Functional Reliability | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | Root causes fixed; failure-injection, false-success and 100% approval-enforcement tests; memory retrieval measured. Live rerun 2026-12-25 (Claude Sonnet via a local CLI bridge): **20/20 valid plans, 9/20 verified completions (every case runnable here; 0 unexpected tools, was 4), median planning 8.587 s** (was 20.791 s). 11 cases blocked only by unconnected Google/Slack/web accounts, so >=16/20 and live approval gates remain unmeasured. |
 
 ## W01 - AI Agents and Specialized Execution
 
@@ -619,7 +619,7 @@ From `D:/Projects/AgentOS/app`: `npm run typecheck` clean; `npx vitest run` **11
 
 ### Status
 
-**W09 status: PARTIALLY_IMPLEMENTED.** Every code and test task is done and green; the unchanged live benchmark could not be re-measured because of an environmental blocker, so no benchmark target is claimed.
+**W09 status: PARTIALLY_IMPLEMENTED.** Every code and test task is done and green. The unchanged benchmark was rerun live with a substitute model (below); 11 of 20 cases could not execute because their test accounts are not connected, so the completion and live approval-gate targets are not claimed.
 
 ### Benchmark root causes (from the 2026-12-06 run) and fixes
 
@@ -663,4 +663,23 @@ Choose an available model (Settings > AI model) or restore access for the key, c
 
 - Backend: `uv run pytest -q` - **567 passed** (448 after W06; +86 W07; +1 audit filters; +32 W09).
 - Frontend: typecheck clean; **77 passed** (11 files); build passed; Electron smoke passed.
+
+### Live benchmark rerun with a substitute model (2026-12-25)
+
+The configured model was unavailable (404) and Codex CLI was at its usage limit, so the unchanged `scripts/benchmark.py` was run with **Claude Sonnet through the local Claude Code CLI**, reached by a temporary OpenAI-compatible bridge on 127.0.0.1. The bridge and wrapper lived in the session scratchpad and are not part of the repository. The CLI ran with no tools, no MCP servers, no project settings and no saved session. Saved AgentOS settings and keys were not changed. The harness changed only the client timeout (180 s) and turned off client retries. Token usage was not reported, so none was recorded.
+
+| Measure | Baseline 2026-12-06 | 2026-12-25 | Target |
+|---|---:|---:|---:|
+| Valid plans | 20/20 | **20/20** | 20/20 |
+| Verified completions | 6/20 | **9/20** | ≥16/20 |
+| Unexpected tools | 4 | **0** | — |
+| File cases 2-4 | FAILED | **completed** | — |
+| Median planning request | 20.791 s | **8.587 s** (includes CLI start-up) | ≤8 s |
+| Approval gates observed | 0/0 | 0/0 (action cases stopped at "connect") | 100 % |
+
+**Every case that could execute here completed:** files 1-6 and memory 7-9. Cases 10-20 planned the expected tools but stopped at "connect web/google/slack", because the synthetic Google, Slack and web-research (Tavily) accounts are not connected in this environment. That is an environmental limit, not a product failure. The bridge made 43 CLI calls with 0 errors.
+
+**Not comparable with the baseline:** this run used a different model through a CLI bridge, so neither the latency nor the plan quality compares directly. The 4 over-planning cases and 3 file-search cases that failed before now pass.
+
+**Still open:** ≥16/20 needs the connected test accounts (11 more cases would execute; 3 of them would stop at approval, which the runner never grants). The ≤8 s target was missed by 0.6 s on this harness.
 

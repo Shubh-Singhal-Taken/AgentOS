@@ -4,7 +4,7 @@ Date: 2026-12-25. Detailed evidence per workstream is in `PARTIAL_FEATURES_COMPL
 
 ## Verdict
 
-The partially implemented MVP features are **complete in code and covered by automated tests**, except one: **W09's live benchmark could not be re-measured**. The configured cloud model no longer exists for the API key. **Nothing is VERIFIED:** there is no live LLM, connector, W-01, interactive UI or accessibility evidence. Whether the MVP is complete therefore cannot be claimed beyond "TESTED".
+The partially implemented MVP features are **complete in code and covered by automated tests**. W09 is still partial: the live benchmark rerun (Claude Sonnet via a local CLI bridge, because the configured model is gone) reached 20/20 valid plans and 9/20 verified completions, and 11 cases could not execute without connected test accounts. **Nothing is VERIFIED:** there is no live LLM, connector, W-01, interactive UI or accessibility evidence. Whether the MVP is complete therefore cannot be claimed beyond "TESTED".
 
 | Workstream | Final status |
 |---|---|
@@ -26,7 +26,7 @@ The partially implemented MVP features are **complete in code and covered by aut
 | Frontend `npx vitest run` | 77 passed in 11 files (27 before W08) |
 | `npm run typecheck`, `npm run build` | Pass |
 | Electron smoke (`npm run smoke`) | `SMOKE PASS: renderer shows "Backend connected"` |
-| Live benchmark | Not run successfully: 20/20 `llm_unavailable` (provider 404 `model_not_found`). Environmental |
+| Live benchmark (Claude Sonnet via a local CLI bridge) | 20/20 valid plans, 9/20 verified completions, 0 unexpected tools, median planning 8.587 s; 11 cases stopped at "connect" (accounts not connected) |
 
 No test failed in the final runs. No test was deleted or weakened. Three earlier tests were adjusted in W06 for the suggestion lifecycle; the tracker lists them.
 
@@ -87,7 +87,7 @@ All changes are additive; existing responses only gained fields.
 
 ## Benchmark comparison
 
-None. The 2026-12-06 baseline stands: 20/20 valid plans, 6/20 verified completions, 20.791 s median planning request, approval gates unmeasured. Root causes for the failures were found and fixed in code:
+Baseline 2026-12-06: 20/20 valid plans, 6/20 completions, 20.791 s median. Rerun 2026-12-25: 20/20 valid plans, 9/20 completions, 8.587 s median. The rerun used a different model (Claude Sonnet via a local CLI bridge), so it is indicative, not a like-for-like comparison. Root causes for the earlier failures were found and fixed in code:
 - file search failed when given a folder name;
 - the planner added tools the goals didn't need;
 - the model check crashed on an empty model list.
