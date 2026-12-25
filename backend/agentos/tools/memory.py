@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from agentos.catalog import MemorySaveArgs, MemorySearchArgs
 from agentos.db import Database
-from agentos.memory_store import MemoryStore
+from agentos.memory_store import SUGGESTED, MemoryStore
 from agentos.tools.base import ToolContext, ToolError, ToolResult
 
 
@@ -22,16 +22,21 @@ class MemoryTools:
 
     def save(self, args: MemorySaveArgs, context: ToolContext) -> ToolResult:
         content = args.content.strip()
-        existing = self._store.find_same(context.profile_id, args.type, content)
-        if existing is not None:
-            return ToolResult({"item_id": existing.item_id, "type": args.type, "content": content},
-                              "Already remembered.", verification="An identical item was already saved.")
         try:
-            item = self._store.create(context.profile_id, args.type, content, f"run:{context.run_id}")
+            existing = self._store.find_similar(context.profile_id, args.type, content)
+        except ValueError as exc:
+            raise ToolError("validation", str(exc)) from exc
+        if existing is not None:
+            return ToolResult({"item_id": existing.item_id, "type": existing.type, "content": existing.content},
+                              "Already remembered.", verification="An item saying the same thing was already saved.")
+        try:  # an agent's memory waits for the person to confirm it before planning may recall it
+            item = self._store.create(context.profile_id, args.type, content, f"run:{context.run_id}",
+                                      status=SUGGESTED)
         except ValueError as exc:
             raise ToolError("validation", str(exc)) from exc
         stored = self._store.get(context.profile_id, item.item_id)
         if stored is None or stored.content != content:
             raise ToolError("failed", "The memory item could not be read back after saving.")
         return ToolResult({"item_id": item.item_id, "type": args.type, "content": content},
-                          f"Remembered a {args.type} item.", verification="Read back from the memory store.")
+                          f"Suggested a {args.type} item to remember; it is used once you confirm it in Memory.",
+                          verification="Read back from the memory store (waiting for confirmation).")

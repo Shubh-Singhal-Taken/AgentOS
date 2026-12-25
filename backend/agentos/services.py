@@ -15,7 +15,9 @@ from agentos.governance import Policy
 from agentos.orchestration.approvals import ApprovalService
 from agentos.orchestration.goal import InterpreterFactory
 from agentos.orchestration.executor import ExecutionEngine
+from agentos.adaptation import similar_successful_plan
 from agentos.memory_store import MemoryStore
+from agentos.team import TeamStore
 from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanningService, Recall, RecalledMemory
 from agentos.orchestration.replanning import ReplannerFactory
 from agentos.orchestration.resources import BudgetSettings, ResourceLedger
@@ -26,6 +28,7 @@ from agentos.tools.setup import Connections
 
 LlmStatus = Callable[[], dict[str, Any]]
 RECALL_LIMIT = 5  # remembered items given to the planner per goal
+RECALL_TEAM_LIMIT = 8  # team members the goal mentions
 
 
 def _no_reasoner() -> Reasoner:
@@ -46,8 +49,17 @@ def _memory_recall(db: Database) -> Recall:
     store = MemoryStore(db)
 
     def recall(profile_id: str, query: str) -> tuple[RecalledMemory, ...]:
-        return tuple((i.item_id, i.type, i.content, i.source or "manual")
-                     for i in store.search(profile_id, query, limit=RECALL_LIMIT))
+        """Confirmed memory items, the team members the goal mentions, and the outline of a similar plan that
+        succeeded before. Suggestions an agent saved are never recalled until confirmed."""
+        items: list[RecalledMemory] = [(i.item_id, i.type, i.content, i.source or "manual")
+                                       for i in store.search(profile_id, query, limit=RECALL_LIMIT)]
+        team = TeamStore(db)
+        items += [(m.member_id, "team", team.describe(profile_id, m), f"team:{m.member_id}")
+                  for m in team.mentioned_in(profile_id, query)[:RECALL_TEAM_LIMIT]]
+        earlier = similar_successful_plan(db, profile_id, query)
+        if earlier is not None:
+            items.append((earlier[0], "episode", earlier[1], f"plan:{earlier[0]}"))
+        return tuple(items)
 
     return recall
 

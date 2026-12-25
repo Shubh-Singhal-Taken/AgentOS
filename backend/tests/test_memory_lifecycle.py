@@ -93,7 +93,9 @@ def test_real_v8_database_migrates_to_v9(tmp_path: Path, monkeypatch: pytest.Mon
         legacy.execute("INSERT INTO profiles(profile_id,display_name,role,created_at) VALUES('p1','Maya','member','t')")
         legacy.close()
 
-    migrated = Database(str(path))
+    with monkeypatch.context() as context:  # exactly v8 -> v9, independent of later migrations
+        context.setattr(db_module, "MIGRATIONS", MIGRATIONS[:9])
+        migrated = Database(str(path))
 
     assert migrated.schema_version() == 9
     assert migrated.query_one("SELECT display_name FROM profiles")["display_name"] == "Maya"

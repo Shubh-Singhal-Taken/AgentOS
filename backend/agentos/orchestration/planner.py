@@ -17,6 +17,7 @@ from agentos.audit import AuditLog
 from agentos.catalog import Catalog, ToolSpec
 from agentos.db import Database, utc_now
 from agentos.governance import Policy
+from agentos.memory_store import MemoryStore
 from agentos.orchestration.goal import (GoalInterpretation, InterpretationInvalid, InterpretationRequest, InterpreterFactory,
                                        validate_interpretation)
 from agentos.orchestration.plan import PlanDraft, PlanValidation, validate_plan
@@ -361,8 +362,13 @@ class PlanningService:
             log.exception("Memory recall failed for run %s", run.run_id)
             return ()
         if items:
+            try:  # W06 provenance: which saved items this run's planning used (team and plan hints are not items)
+                MemoryStore(self.db).record_usage(profile.profile_id, run.run_id, [i[0] for i in items])
+            except Exception:
+                log.exception("Could not record memory usage for run %s", run.run_id)
             self.audit.append("memory.recalled", actor=SUPERVISOR, run_id=run.run_id, profile_id=profile.profile_id,
-                              payload={"items": [{"item_id": item_id, "type": kind} for item_id, kind, *_ in items]})
+                              payload={"items": [{"item_id": item_id, "type": kind, "kind": source.split(":")[0]}
+                                                 for item_id, kind, _, source in items]})
         return items
 
     def _draft_and_validate(self, run: RunView, profile: Profile,

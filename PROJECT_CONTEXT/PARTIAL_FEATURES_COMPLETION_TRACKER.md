@@ -21,7 +21,7 @@ Original statuses below use the assignment and inspected baseline. W04 is **NOT_
 | W03 | Tool Output Validation | PARTIALLY_IMPLEMENTED | **TESTED** | All 22 tool schemas, executor validation, safe failure metadata and tests completed; no live connector evidence. |
 | W04 | Automatic Replanning and Self-Correction | NOT_STARTED | **TESTED** | Bounded persistent recovery, fresh approvals, migration 6 and 17 tests completed; no live replanner evidence. |
 | W05 | Execution Budgets and Reliability | PARTIALLY_IMPLEMENTED | **TESTED** | W05-A budgets/accounting/admission and W05-B idempotency, lost-response recovery, fresh-approval action retry and request-again both TESTED (migration 8); no live connector evidence. |
-| W06 | Automatic Memory and Adaptation | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | Secret refusal, automatic Episode memory and persisted recommendation dismiss/snooze (migration 9) TESTED; suggestions, dedup, history, usage provenance, team structure, semantic recurrence and plan reuse remain. |
+| W06 | Automatic Memory and Adaptation | PARTIALLY_IMPLEMENTED | **TESTED** | Secret refusal, Episode memory, suggestions + confirm/dismiss, similarity de-dup, version history/restore, per-run usage provenance, team directory, semantic recurring goals, dismiss/snooze and successful-plan reuse (migrations 9-10); backend only, UI is W08; no live model evidence. |
 | W07 | Privacy and Security Completion | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | Existing controls preserved; no privacy/security expansion. |
 | W08 | Desktop UI Completion | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | No desktop/UI files changed by W01. |
 | W09 | Benchmark and Functional Reliability | PARTIALLY_IMPLEMENTED | PARTIALLY_IMPLEMENTED | No live benchmark or external-service test run. |
@@ -507,3 +507,40 @@ From `D:/Projects/AgentOS/backend`: `uv run pytest -q` - **435 passed in 17.77s*
 ### Remaining W06 work (not started)
 
 Suggested memories with Confirm/Dismiss; similarity-based de-duplication; memory update history and restoration; persisted per-run recall/usage provenance (today only the `memory.recalled` audit event exists); structured team information; semantic recurring-goal detection (recommendations still use normalised exact matches); reuse of successful historical plans. Frontend controls for dismiss/snooze are not added yet (W08).
+
+## W06 - Automatic Memory and Adaptation (completed)
+
+### Status
+
+**W06 status: TESTED, not VERIFIED.** All W06 backend items are implemented and covered by automated tests; the full backend suite is green. Live recall quality with the real embedding model and a live LLM was not measured. Desktop UI for these features is W08 scope (the renderer IPC allowlist does not yet expose the new routes).
+
+### Implemented (in addition to the earlier W06 pass: secret refusal, automatic Episode memory, recommendation dismiss/snooze)
+
+- **Suggested memories.** `memory.save` called by an agent now creates a `suggested` item (migration 10 `memory_items.status`). Only `active` items are searched (`memory.search` tool, API search) and recalled into planning. `POST /api/memory/{id}/confirm` and `/dismiss` (own profile only; Auditors refused; audited by ID only). `GET /api/memory` additively returns `suggestions`.
+- **Similarity de-duplication** (`MemoryStore.find_similar`, `agentos/similarity.py`): same text ignoring case/spacing, cosine ≥ 0.92 with the local embedding model, or keyword Jaccard ≥ 0.85 (≥ 3 keywords) without it; considers active and suggested items of the same profile and type only. API returns 409; the agent tool returns the existing item. Secret-looking text is never embedded or compared.
+- **Version history and restore** (`memory_versions`): every edit stores the previous type/text; `GET /api/memory/{id}/history`, `POST /api/memory/{id}/restore/{version_id}` (restoring records the replaced text, so it can be undone; restored text is re-validated including secret refusal). Forgetting an item deletes its history (trigger `memory_versions_forget`) as well as its vector.
+- **Usage provenance** (`memory_usage`): planning records the saved items it recalled per run. `GET /api/memory/{id}/usage` (runs that used an item) and `GET /api/runs/{run_id}/memory` (items a run used; Admins/Auditors reviewing another profile's run get IDs and types only, never the text). Audit `memory.recalled` now also carries each item's kind.
+- **Structured team directory** (`agentos/team.py`, `team_members`): name, role, email (single address), handle, time zone, reports-to; per profile; validation, secret refusal, no self-reporting or reporting loops; deleting a manager clears their reports' link. Routes `GET/POST /api/team`, `POST/DELETE /api/team/{id}`. Planning recalls the members a goal mentions (full name, first name or handle) as `team:` items with email, handle, time zone and manager.
+- **Semantic recurring goals**: recommendations group a profile's last 100 goals by meaning (cosine ≥ 0.85 with the local model) or words (Jaccard ≥ 0.6 without it) instead of exact text; `matched_by` reports which. A dismissal or snooze of any wording hides the whole group.
+- **Reuse of successful plans** (`adaptation.similar_successful_plan`): planning receives the outline (step keys, tools, titles; never outputs) of the most recent SUCCEEDED run of the same profile with a similar goal, labelled in the prompt as a structure to reuse if it fits. No saved-template feature was added.
+- Prompt origin labels for recalled items: user-written, agent-saved, team directory, earlier plan, episode, feedback.
+- Time zone validation uses the IANA zone list where available and a strict IANA-format check on Windows, which has no zone database without the `tzdata` package (no new dependency added).
+
+### Migration
+
+Migration 10: `memory_items.status` (default `active`, so existing items keep working), `memory_versions`, `memory_usage`, `team_members`, trigger `memory_versions_forget`. Real on-disk v9 -> v10 test.
+
+### Files
+
+New: `backend/agentos/similarity.py`, `backend/agentos/team.py`, `backend/tests/test_w06_memory.py` (13 tests). Modified: `backend/agentos/migrations.py`, `memory_store.py`, `tools/memory.py`, `adaptation.py`, `services.py`, `api_memory.py`, `orchestration/planner.py`, `llm/generator.py`; tests `test_tools_memory.py` (agent saves are confirmed before searching; one new assertion that an unconfirmed suggestion is not searchable), `test_memory_lifecycle.py` (v8->v9 test pinned to `MIGRATIONS[:9]`), `test_tool_results.py` (unpacks the 4-value helper).
+
+### Tests and results
+
+From `D:/Projects/AgentOS/backend`: `uv run pytest -q` - **448 passed in 42.77s** (435 before W06 completion + 13). The new tests cover suggestion lifecycle and recall exclusion, owner/Auditor enforcement, de-duplication by words and by meaning, cross-profile non-comparison, history/restore/undo and history deletion, usage provenance both ways with non-owner redaction, team validation/loops/manager deletion/isolation, team recall into planning, recurring goals by words and by meaning, group-wide dismissal, successful-plan reuse (failed runs excluded) and the real v9->v10 migration.
+
+### Limitations
+
+- Similarity thresholds (0.92 de-dup, 0.85 goals, 0.6/0.85 keyword) are chosen, not tuned on real data; retrieval quality is not measured.
+- Recurring-goal grouping is greedy against each group's newest wording and scans the last 100 runs per request.
+- Team mention matching is by name or handle as a whole word; two members with the same first name are both recalled.
+- No UI yet for suggestions, history, usage, team or the new recommendation fields (W08).

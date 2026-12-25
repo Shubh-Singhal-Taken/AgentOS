@@ -293,7 +293,7 @@ def test_github_connector_results_validate() -> None:
 
 
 def test_memory_connector_results_validate() -> None:
-    tools, maya, _ = memory_setup()
+    tools, maya, *_ = memory_setup()
     assert isinstance(tools, MemoryTools)
     saved = tools.save(MemorySaveArgs(type="project", content="Atlas launches soon"), maya)
     assert_valid("memory.save", saved)

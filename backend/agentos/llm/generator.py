@@ -20,6 +20,9 @@ from agentos.orchestration.resources import UsageRecorder, record_response_usage
 
 MAX_ERROR_CHARS = 300
 MEMORY_ITEM_CHARS = 300  # one recalled memory item, flattened to a single line
+ORIGINS = {"run": "saved by an agent during an earlier run", "team": "from the user's team directory",
+           "plan": "plan of a similar goal that succeeded before; reuse its structure if it fits",
+           "episode": "summary of an earlier run", "feedback": "the user's feedback on an earlier run"}
 
 SYSTEM_PROMPT = f"""You are the Supervisor of AgentOS, a desktop assistant that turns one goal into a plan of steps.
 Specialised agents carry out the steps through the tools listed by the user message.
@@ -102,7 +105,7 @@ def _memory_line(item_id: str, kind: str, content: str, source: str) -> str:
     flat = " ".join(content.split()).replace("<<<", "«").replace(">>>", "»")
     if len(flat) > MEMORY_ITEM_CHARS:
         flat = flat[:MEMORY_ITEM_CHARS - 1] + "…"
-    origin = "saved by an agent during an earlier run" if source.startswith("run:") else "written by the user"
+    origin = ORIGINS.get(source.split(":")[0], "written by the user")
     return f"- [{kind}; {origin}; memory {item_id[:8]}] {flat}"
 
 

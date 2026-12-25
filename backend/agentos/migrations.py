@@ -241,4 +241,49 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        10,
+        """
+        -- W06: agent-written memory waits as a suggestion until the person confirms it ('active' rows only are recalled);
+        -- earlier versions of an item; which items each run's planning used; and structured team members.
+        ALTER TABLE memory_items ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+        CREATE INDEX idx_memory_status ON memory_items(profile_id, status);
+        CREATE TABLE memory_versions (
+            version_id TEXT PRIMARY KEY,
+            item_id    TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            type       TEXT NOT NULL,
+            content    TEXT NOT NULL,
+            change     TEXT NOT NULL CHECK (change IN ('updated', 'restored')),
+            saved_at   TEXT NOT NULL
+        );
+        CREATE INDEX idx_memory_versions_item ON memory_versions(profile_id, item_id, saved_at);
+        -- Forgetting an item forgets its history too.
+        CREATE TRIGGER memory_versions_forget AFTER DELETE ON memory_items
+        BEGIN
+            DELETE FROM memory_versions WHERE item_id = OLD.item_id AND profile_id = OLD.profile_id;
+        END;
+        CREATE TABLE memory_usage (
+            run_id     TEXT NOT NULL,
+            item_id    TEXT NOT NULL,
+            profile_id TEXT NOT NULL,
+            used_at    TEXT NOT NULL,
+            PRIMARY KEY (run_id, item_id)
+        );
+        CREATE INDEX idx_memory_usage_item ON memory_usage(profile_id, item_id);
+        CREATE TABLE team_members (
+            member_id  TEXT PRIMARY KEY,
+            profile_id TEXT NOT NULL REFERENCES profiles(profile_id),
+            name       TEXT NOT NULL,
+            role       TEXT NOT NULL DEFAULT '',
+            email      TEXT,
+            handle     TEXT,
+            timezone   TEXT,
+            reports_to TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_team_profile ON team_members(profile_id, name);
+        """,
+    ),
 ]
