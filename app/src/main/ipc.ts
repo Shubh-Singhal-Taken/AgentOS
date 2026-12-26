@@ -65,7 +65,14 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['DELETE', new RegExp(`^/api/team/${HEX_ID}$`)],
   ['GET', /^\/api\/settings\/policy\/history$/],
   ['POST', /^\/api\/settings\/policy\/restore\/[1-9][0-9]{0,6}$/],
-  ['DELETE', new RegExp(`^/api/profiles/${HEX_ID}$`)]
+  ['DELETE', new RegExp(`^/api/profiles/${HEX_ID}$`)],
+  // Contextual memory: conversation threads. The backend scopes every thread to the acting profile (others get 404)
+  // and keeps Auditors read-only. Goals inside a thread still go through POST /api/runs.
+  ['GET', /^\/api\/threads(\?limit=\d{1,3})?$/],
+  ['POST', /^\/api\/threads$/],
+  ['GET', new RegExp(`^/api/threads/${HEX_ID}(\\?limit=\\d{1,3})?$`)],
+  ['POST', new RegExp(`^/api/threads/${HEX_ID}/turns$`)],
+  ['DELETE', new RegExp(`^/api/threads/${HEX_ID}$`)]
   // Approval decisions are deliberately absent: they go through agentos:decide (native confirmation, see decide.ts).
 ]
 

@@ -8,7 +8,9 @@ const bridge: AgentOsBridge = {
   api: vi.fn(async () => ({ ok: false, error: { class: 'unavailable', message: 'No answer was stubbed for this request.' } })),
   decide: vi.fn(async () => ({ ok: false, error: { class: 'unavailable', message: 'No decision was stubbed.' } })),
   notify: vi.fn(async () => undefined),
-  onOpenApproval: vi.fn(() => () => undefined)
+  onOpenApproval: vi.fn(() => () => undefined),
+  openRun: vi.fn(async () => undefined),
+  onOpenRun: vi.fn(() => () => undefined)
 }
 window.agentos = bridge
 

@@ -9,6 +9,7 @@
 import { BrowserWindow, Notification, dialog, type MessageBoxOptions, type WebContents } from 'electron'
 import type { Approval, ApiResult, Decision, DecisionRequest, NotifyRequest } from '../shared/api'
 import type { BackendHandle } from './backend'
+import { duringModal } from './modal'
 
 const PROFILE_HEADER = 'x-agentos-profile'
 const CONFIRM_HEADER = 'x-agentos-confirmed'
@@ -74,7 +75,9 @@ async function confirmWithPerson(sender: WebContents, approval: Approval): Promi
     noLink: true
   }
   const window = BrowserWindow.fromWebContents(sender)
-  const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
+  const { response } = await duringModal(() =>
+    window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
+  )
   return response === APPROVE_BUTTON
 }
 

@@ -11,6 +11,7 @@ import { ComingSoon } from './screens/ComingSoon'
 import { Integrations } from './screens/Integrations'
 import { Memory } from './screens/Memory'
 import { Orchestration } from './screens/Orchestration'
+import { Overlay } from './screens/Overlay'
 import { Settings } from './screens/Settings'
 import { Setup } from './screens/Setup'
 import { Workspace } from './screens/Workspace'
@@ -30,8 +31,14 @@ function pickActive(profiles: Profile[]): string {
   return profiles.some((p) => p.profile_id === remembered) && remembered ? remembered : profiles[0].profile_id
 }
 
+/** The overlay window loads the same page with #overlay; it never navigates, so this is read once. */
+export function isOverlayView(): boolean {
+  return window.location.hash === '#overlay'
+}
+
 export default function App() {
   const [boot, setBoot] = useState<Boot>({ stage: 'checking' })
+  const [isOverlay] = useState(isOverlayView)
   const [llm, setLlm] = useState<LlmStatus | null>(null)
 
   const load = useCallback(async (): Promise<void> => {
@@ -86,6 +93,15 @@ export default function App() {
       </main>
     )
   }
+  if (boot.stage === 'setup' && isOverlay) {
+    return (
+      <main className="overlay">
+        <div className="overlay-body">
+          <Callout tone="info">Open AgentOS and create your profile first. Then this shortcut is ready.</Callout>
+        </div>
+      </main>
+    )
+  }
   if (boot.stage === 'setup') {
     return (
       <Setup
@@ -99,6 +115,7 @@ export default function App() {
   }
 
   const profile = boot.profiles.find((p) => p.profile_id === boot.activeId) ?? boot.profiles[0]
+  if (isOverlay) return <Overlay key={profile.profile_id} profile={profile} />
   return (
     <ReadyApp
       key={profile.profile_id}
@@ -161,6 +178,8 @@ export function ReadyApp({ version, llm, profile, profiles, onSwitchProfile, onR
       }),
     []
   )
+  // A run started from the hotkey overlay opens here.
+  useEffect(() => api.onOpenRun((runId) => navigate('workspace', runId)), [])
   // A click on the same notification again must bring the request back into view, so the token changes every time.
   const approvalFocus: ApprovalFocus | null = route === 'approvals' && param ? { id: param, token: approvalClicks } : null
 

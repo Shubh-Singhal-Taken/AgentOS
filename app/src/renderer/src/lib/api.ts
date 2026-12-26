@@ -8,6 +8,7 @@ import type {
   AuditFilters,
   ChainCheck,
   Connector,
+  ContextChip,
   DecisionRequest,
   FileScopeMode,
   HealthData,
@@ -17,6 +18,7 @@ import type {
   MemoryType,
   MemoryUsage,
   MemoryVersion,
+  NewTurn,
   PolicyVersion,
   Profile,
   Recommendation,
@@ -30,7 +32,12 @@ import type {
   SettingsData,
   TeamMember,
   TeamMemberInput,
-  ToolInfo
+  Thread,
+  ThreadDetail,
+  ThreadRun,
+  ThreadSurface,
+  ToolInfo,
+  Turn
 } from '../../../shared/api'
 
 const ACTIVE_PROFILE_KEY = 'agentos.activeProfile'
@@ -136,6 +143,21 @@ export const api = {
     call<TeamMember>('POST', `/api/team/${memberId}`, member, profileId),
   removeTeamMember: (profileId: string, memberId: string) =>
     call<{ deleted: string }>('DELETE', `/api/team/${memberId}`, undefined, profileId),
+  // Contextual memory: conversation threads for the Home screen and the hotkey overlay.
+  listThreads: (profileId: string, limit = 20) =>
+    call<Thread[]>('GET', `/api/threads?limit=${limit}`, undefined, profileId),
+  createThread: (profileId: string, surface: ThreadSurface, title?: string) =>
+    call<Thread>('POST', '/api/threads', { surface, title: title ?? null }, profileId),
+  getThread: (profileId: string, threadId: string) =>
+    call<ThreadDetail>('GET', `/api/threads/${threadId}`, undefined, profileId),
+  /** Record a turn without starting a run, typically the agent's reply once a run finishes. */
+  addTurn: (profileId: string, threadId: string, turn: NewTurn) =>
+    call<Turn>('POST', `/api/threads/${threadId}/turns`, turn, profileId),
+  deleteThread: (profileId: string, threadId: string) =>
+    call<{ deleted: string; turns: number }>('DELETE', `/api/threads/${threadId}`, undefined, profileId),
+  /** Submit a goal inside a conversation: the planner gets the earlier turns and the captured chips as context. */
+  submitGoalInThread: (profileId: string, threadId: string, goalText: string, context: ContextChip[] = []) =>
+    call<ThreadRun>('POST', '/api/runs', { goal_text: goalText, thread_id: threadId, context }, profileId),
   policyHistory: (profileId: string) =>
     call<PolicyVersion[]>('GET', '/api/settings/policy/history', undefined, profileId),
   restorePolicy: (profileId: string, version: number) =>
@@ -194,7 +216,10 @@ export const api = {
   /** With an approval ID, clicking the notification opens that request in the Approval Center. */
   notify: (title: string, body: string, approvalId?: string): Promise<void> =>
     window.agentos.notify(approvalId ? { title, body, approvalId } : { title, body }),
-  onOpenApproval: (listener: (approvalId: string) => void): (() => void) => window.agentos.onOpenApproval(listener)
+  onOpenApproval: (listener: (approvalId: string) => void): (() => void) => window.agentos.onOpenApproval(listener),
+  /** Overlay only: hide the overlay and show this run in the main window. */
+  openRun: (runId: string): Promise<void> => window.agentos.openRun(runId),
+  onOpenRun: (listener: (runId: string) => void): (() => void) => window.agentos.onOpenRun(listener)
 }
 
 export const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set([

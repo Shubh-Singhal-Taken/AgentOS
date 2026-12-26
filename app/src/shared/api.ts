@@ -282,6 +282,53 @@ export interface TeamMember {
 
 export type TeamMemberInput = Pick<TeamMember, 'name' | 'role' | 'email' | 'handle' | 'timezone' | 'reports_to'>
 
+/** Contextual memory: a conversation on the Home screen or in the hotkey overlay. Turns expire after 7 days. */
+export type ThreadSurface = 'home' | 'overlay'
+export type TurnRole = 'user' | 'agent'
+export type ContextChipKind = 'window' | 'selection' | 'clipboard' | 'file'
+
+/** Something captured when the overlay opened. The backend keeps only a short excerpt (500 characters). */
+export interface ContextChip {
+  kind: ContextChipKind
+  text: string
+}
+
+export interface Thread {
+  thread_id: string
+  surface: ThreadSurface
+  title: string | null
+  created_at: string
+  last_active_at: string
+  turn_count: number
+}
+
+export interface Turn {
+  turn_id: string
+  thread_id: string
+  seq: number
+  role: TurnRole
+  content: string
+  /** The run this turn started or reports on; null once that run is deleted. */
+  run_id: string | null
+  context: ContextChip[]
+  created_at: string
+}
+
+export interface ThreadDetail {
+  thread: Thread
+  turns: Turn[]
+}
+
+export interface NewTurn {
+  role: TurnRole
+  content: string
+  run_id?: string
+  context?: ContextChip[]
+}
+
+/** A run started from a conversation, with the user turn that started it. */
+export type ThreadRun = Run & { thread_turn: Turn | null }
+
 export interface PolicyVersion {
   version: number
   policy: { overrides: Record<string, RiskTier>; approval_expiry_minutes: number }
@@ -420,4 +467,9 @@ export interface AgentOsBridge {
   /** Calls `listener` with an approval ID when a person clicks an approval notification in Windows. Returns a function
    * that stops listening. */
   onOpenApproval: (listener: (approvalId: string) => void) => () => void
+  /** From the overlay: hide it and show this run in the main window. Ignored when sent from any other window. */
+  openRun: (runId: string) => Promise<void>
+  /** In the main window: calls `listener` with a run ID the overlay asked to open. Returns a function that stops
+   * listening. */
+  onOpenRun: (listener: (runId: string) => void) => () => void
 }

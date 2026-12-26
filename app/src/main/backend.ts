@@ -23,19 +23,38 @@ export interface BackendHandle {
   stop: () => void
 }
 
-interface LaunchCommand {
+export interface LaunchCommand {
   command: string
   args: string[]
   cwd: string
 }
 
-function launchCommand(): LaunchCommand {
-  if (app.isPackaged) {
-    const dir = join(process.resourcesPath, 'backend')
-    return { command: join(dir, 'agentos-backend.exe'), args: [], cwd: dir }
+export interface LaunchContext {
+  platform: NodeJS.Platform
+  isPackaged: boolean
+  resourcesPath: string
+  appPath: string
+}
+
+/** The packaged backend executable, or the dev virtualenv's Python. Windows names differ from Linux and macOS. */
+export function backendCommand({ platform, isPackaged, resourcesPath, appPath }: LaunchContext): LaunchCommand {
+  const isWindows = platform === 'win32'
+  if (isPackaged) {
+    const dir = join(resourcesPath, 'backend')
+    return { command: join(dir, isWindows ? 'agentos-backend.exe' : 'agentos-backend'), args: [], cwd: dir }
   }
-  const dir = join(app.getAppPath(), '..', 'backend')
-  return { command: join(dir, '.venv', 'Scripts', 'python.exe'), args: ['-m', 'agentos'], cwd: dir }
+  const dir = join(appPath, '..', 'backend')
+  const python = isWindows ? join(dir, '.venv', 'Scripts', 'python.exe') : join(dir, '.venv', 'bin', 'python')
+  return { command: python, args: ['-m', 'agentos'], cwd: dir }
+}
+
+function launchCommand(): LaunchCommand {
+  return backendCommand({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath()
+  })
 }
 
 function freePort(): Promise<number> {
