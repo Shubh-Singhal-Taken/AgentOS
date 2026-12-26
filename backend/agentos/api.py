@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from agentos.governance import Role
+from agentos.memory.threads import MAX_CHIPS, ChipKind, ContextChip, ThreadStore, Turn, audit_turn, checked_turn
 from agentos.orchestration.approvals import ApprovalError, ApprovalView
 from agentos.orchestration.plan import STEP_KEY_PATTERN
 from agentos.orchestration.planner import PlanningError, RunView
@@ -34,6 +35,9 @@ CONFIRM_HEADER = "x-agentos-confirmed"
 RUN_ID_PATTERN = r"^[0-9a-f]{32}$"
 HASH_PATTERN = r"^[0-9a-f]{64}$"
 MAX_AUDIT_LIMIT = 500
+# Raw captured text accepted per chip. All of it is scanned for secrets; only a short excerpt is ever stored. Four chips
+# of this size plus the goal stay well under the 64 KB request bodies the Electron IPC accepts.
+MAX_CAPTURE_CHARS = 8_000
 
 PLANNING_STATUS = {"validation": 422, "forbidden": 403, "conflict": 409, "not_found": 404, "not_connected": 409,
                    "policy_denied": 403}
@@ -88,8 +92,16 @@ class NewProfile(BaseModel):
     role: Role
 
 
+class ChipBody(BaseModel):
+    """Context captured when the overlay opened. Stored only as a bounded excerpt (see agentos.memory.threads)."""
+    kind: ChipKind
+    text: str = Field(max_length=MAX_CAPTURE_CHARS)
+
+
 class NewRun(BaseModel):
     goal_text: str = Field(max_length=4000)
+    thread_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)  # contextual memory: the conversation
+    context: list[ChipBody] = Field(default_factory=list, max_length=MAX_CHIPS)
 
 
 class Answer(BaseModel):
@@ -177,11 +189,45 @@ def list_runs(services: Services, acting: Acting, limit: Annotated[int, Query(ge
 
 @router.post("/runs")
 def submit_goal(body: NewRun, services: Services, acting: Acting) -> JSONResponse:
+    if body.thread_id is not None:
+        return _submit_in_thread(services, acting, body, body.thread_id)
+    if body.context:
+        raise ApiError(422, "validation", "Captured context can only be sent with a conversation (thread_id).")
     try:
         run = services.planning.submit_goal(acting, body.goal_text)
     except PlanningError as exc:
         raise ApiError.from_planning(exc) from exc
     return ok(run_data(services, run), 201)
+
+
+def _submit_in_thread(services: AppServices, acting: Profile, body: NewRun, thread_id: str) -> JSONResponse:
+    """A goal inside a conversation: the user turn is recorded and linked to the new run before planning, so the
+    planner receives the earlier turns as context. A goal refused before its run exists leaves no turn behind."""
+    store = ThreadStore(services.db)
+    if store.get(acting.profile_id, thread_id) is None:
+        raise ApiError(404, "not_found", "No conversation with that ID.")
+    chips = tuple(ContextChip(c.kind, c.text) for c in body.context)
+    try:
+        checked_turn("user", body.goal_text, chips)
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
+    added: list[Turn] = []
+
+    def record_turn(run_id: str) -> None:
+        turn = store.append(acting.profile_id, thread_id, "user", body.goal_text, run_id=run_id, context=chips)
+        if turn is None:
+            raise LookupError("The conversation was deleted while the goal was submitted.")
+        added.append(turn)
+
+    try:
+        run = services.planning.submit_goal(acting, body.goal_text, on_created=record_turn)
+    except PlanningError as exc:
+        raise ApiError.from_planning(exc) from exc
+    data = run_data(services, run)
+    if added:
+        audit_turn(services.audit, acting.profile_id, added[0])
+        data["thread_turn"] = added[0].to_dict()
+    return ok(data, 201)
 
 
 @router.get("/runs/{run_id}")

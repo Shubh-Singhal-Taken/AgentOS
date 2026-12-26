@@ -22,6 +22,8 @@ from agentos.api import PROFILE_HEADER, ApiError, router
 from agentos.api_activity import activity_router
 from agentos.api_memory import memory_router
 from agentos.api_settings import settings_router
+from agentos.api_threads import threads_router
+from agentos.memory.threads import ThreadStore
 from agentos.orchestration.states import InvalidTransition
 from agentos.services import AppServices
 
@@ -103,6 +105,7 @@ def create_app(settings: Settings, services: AppServices | None = None) -> FastA
     resumed = app.state.services.engine.resume_interrupted()
     if resumed:
         log.warning("Resumed %d run(s) interrupted by the last shutdown.", resumed)
+    _purge_expired_threads(app.state.services)
     app.state.services.engine.start_background()
     expected = settings.token.encode()
 
@@ -122,4 +125,13 @@ def create_app(settings: Settings, services: AppServices | None = None) -> FastA
     app.include_router(settings_router)
     app.include_router(memory_router)
     app.include_router(activity_router)
+    app.include_router(threads_router)
     return app
+
+
+def _purge_expired_threads(services: AppServices) -> None:
+    """Conversation turns are working memory: those older than a week go at start-up (two indexed deletes)."""
+    try:
+        ThreadStore(services.db).purge_expired()
+    except Exception:  # start-up must not fail over housekeeping; the next start tries again
+        log.exception("Could not remove expired conversation turns.")

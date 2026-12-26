@@ -16,9 +16,11 @@ from agentos.orchestration.approvals import ApprovalService
 from agentos.orchestration.goal import InterpreterFactory
 from agentos.orchestration.executor import ExecutionEngine
 from agentos.adaptation import similar_successful_plan
+from agentos.memory.threads import ThreadStore
 from agentos.memory_store import MemoryStore
 from agentos.team import TeamStore
-from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanningService, Recall, RecalledMemory
+from agentos.orchestration.planner import (GeneratorFactory, LlmUnavailable, PlanningService, Recall, RecalledMemory,
+                                           RunContext)
 from agentos.orchestration.replanning import ReplannerFactory
 from agentos.orchestration.resources import BudgetSettings, ResourceLedger
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
@@ -64,6 +66,11 @@ def _memory_recall(db: Database) -> Recall:
     return recall
 
 
+def _thread_context(db: Database) -> RunContext:
+    """Contextual memory: the conversation turns before the one that started a run, plus what it captured."""
+    return ThreadStore(db).context_for_run
+
+
 @dataclass(frozen=True)
 class AppServices:
     db: Database
@@ -96,7 +103,7 @@ class AppServices:
         planning = PlanningService(db, audit, catalog, policy, generator_factory,
                                    unconnected=_unconnected(registry, catalog), recall=_memory_recall(db),
                                    interpreter_factory=interpreter_factory, budgets=resource_settings,
-                                   resources=resources)
+                                   resources=resources, run_context=_thread_context(db))
         approvals = approvals or ApprovalService(db, audit, expiry_minutes=policy.approval_expiry_minutes)
         engine = ExecutionEngine(db, audit, catalog, policy, registry, approvals, profiles, planning,
                                  reasoner_factory or _no_reasoner, synchronous=synchronous,

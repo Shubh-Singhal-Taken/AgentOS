@@ -4,7 +4,8 @@ The audit log is append-only and hash-chained, so anything written there stays f
 secret-redacted excerpt, the length and a SHA-256 fingerprint of free text (goals, answers, message bodies) instead of
 the text itself. The fingerprint lets someone holding the original prove it matches; it does not reveal it.
 
-Deleting a run removes its plan, approvals, tool calls, attempts and the memory derived from it. Its audit events stay,
+Deleting a run removes its plan, approvals, tool calls, attempts, the memory derived from it and the agent's replies
+about it in conversation threads (the person's own turns stay, unlinked). Its audit events stay,
 as the chain requires; after this change they hold only excerpts and metadata. Events written before it may still
 contain full goals, which is recorded as a known limitation.
 """
@@ -25,7 +26,7 @@ SHORT_VALUE_CHARS = 40
 BUSY: frozenset[str] = frozenset({RunStatus.CREATED, RunStatus.PLANNING, RunStatus.QUEUED, RunStatus.RUNNING,
                                   RunStatus.WAITING_FOR_APPROVAL, RunStatus.RETRYING})
 RUN_TABLES = ("memory_usage", "action_attempts", "tool_calls", "approvals", "replans", "plan_steps")
-PROFILE_TABLES = ("memory_usage", "memory_items", "recommendation_states", "team_members")
+PROFILE_TABLES = ("memory_usage", "memory_items", "recommendation_states", "team_members", "thread_turns", "threads")
 
 
 def fingerprint(text: str) -> str:
@@ -74,6 +75,13 @@ def delete_run_rows(db: Database, run_id: str, profile_id: str) -> dict[str, int
     counts = {"memory_items": db.execute(f"DELETE FROM memory_items WHERE {where}", params).rowcount}  # noqa: S608
     for table in RUN_TABLES:
         counts[table] = db.execute(f"DELETE FROM {table} WHERE run_id = ?", (run_id,)).rowcount  # noqa: S608
+    # The agent's replies about this run can quote its emails and files, so they go with it. The person's own turns
+    # are their words: they stay, only the link to the deleted run goes.
+    counts["thread_agent_turns_deleted"] = db.execute(
+        "DELETE FROM thread_turns WHERE run_id = ? AND profile_id = ? AND role = 'agent'",
+        (run_id, profile_id)).rowcount
+    counts["thread_turns_unlinked"] = db.execute("UPDATE thread_turns SET run_id = NULL WHERE run_id = ?",
+                                                 (run_id,)).rowcount
     counts["runs"] = db.execute("DELETE FROM runs WHERE run_id = ?", (run_id,)).rowcount
     return counts
 
@@ -90,8 +98,8 @@ def delete_run(db: Database, run_id: str) -> dict[str, int]:
 
 
 def delete_profile(db: Database, profile_id: str) -> dict[str, int]:
-    """Delete a profile with its runs, memory, team, recommendations and approvals. Never removes the last Admin and
-    never touches another profile's data. Raises LookupError if missing, ValueError if refused."""
+    """Delete a profile with its runs, memory, team, recommendations, conversation threads and approvals. Never removes
+    the last Admin and never touches another profile's data. Raises LookupError if missing, ValueError if refused."""
     with db.transaction():
         row = db.query_one("SELECT role FROM profiles WHERE profile_id = ?", (profile_id,))
         if row is None:

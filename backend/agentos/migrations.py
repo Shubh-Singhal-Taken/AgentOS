@@ -310,4 +310,35 @@ MIGRATIONS: list[tuple[int, str]] = [
         END;
         """,
     ),
+    (
+        12,
+        """
+        -- Contextual (working) memory: conversation threads for the Home screen and the hotkey overlay. A turn holds the
+        -- user's goal or the agent's reply plus bounded excerpts of what was captured with it (context_json). run_id has
+        -- no foreign key: deleting a run only clears the link, the user's own words stay. Turns expire after a week.
+        CREATE TABLE threads (
+            thread_id      TEXT PRIMARY KEY,
+            profile_id     TEXT NOT NULL REFERENCES profiles(profile_id),
+            surface        TEXT NOT NULL CHECK (surface IN ('home', 'overlay')),
+            title          TEXT,
+            created_at     TEXT NOT NULL,
+            last_active_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_threads_profile ON threads(profile_id, last_active_at);
+        CREATE TABLE thread_turns (
+            turn_id      TEXT PRIMARY KEY,
+            thread_id    TEXT NOT NULL REFERENCES threads(thread_id) ON DELETE CASCADE,
+            profile_id   TEXT NOT NULL,
+            seq          INTEGER NOT NULL,
+            role         TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+            content      TEXT NOT NULL,
+            run_id       TEXT,
+            context_json TEXT NOT NULL DEFAULT '[]',
+            created_at   TEXT NOT NULL,
+            UNIQUE (thread_id, seq)
+        );
+        CREATE INDEX idx_thread_turns_run ON thread_turns(run_id);
+        CREATE INDEX idx_thread_turns_created ON thread_turns(created_at);
+        """,
+    ),
 ]

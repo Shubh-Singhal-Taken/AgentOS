@@ -78,6 +78,8 @@ class PlanRequest:
 
 
 Recall = Callable[[str, str], tuple[RecalledMemory, ...]]  # (profile_id, query) -> matching items
+# (profile_id, run_id) -> conversation context for a run started inside a thread (contextual memory); () otherwise
+RunContext = Callable[[str, str], tuple[RecalledMemory, ...]]
 
 
 class PlanGenerator(Protocol):
@@ -181,8 +183,9 @@ class PlanningService:
                  generator_factory: GeneratorFactory, clock: Callable[[], str] = _local_time,
                  unconnected: Callable[[], tuple[str, ...]] = tuple, recall: Recall | None = None,
                  interpreter_factory: InterpreterFactory | None = None, budgets: BudgetSettings | None = None,
-                 resources: ResourceLedger | None = None) -> None:
+                 resources: ResourceLedger | None = None, run_context: RunContext | None = None) -> None:
         self.db = db
+        self.run_context = run_context
         self.audit = audit
         self.catalog = catalog
         self.policy = policy
@@ -197,7 +200,10 @@ class PlanningService:
 
     # ---- public API -------------------------------------------------------------------------------------------
 
-    def submit_goal(self, profile: Profile, goal_text: str) -> RunView:
+    def submit_goal(self, profile: Profile, goal_text: str, *,
+                    on_created: Callable[[str], None] | None = None) -> RunView:
+        """Create a run for the goal and plan it. `on_created(run_id)` runs after the run exists and before planning,
+        so a caller can link it (for example to the conversation turn that started it) and planning sees the link."""
         if not profile.role.can_run_tools:
             raise PlanningError("forbidden", "Auditor profiles can review runs but cannot submit goals.")
         goal = goal_text.strip()
@@ -215,6 +221,12 @@ class PlanningService:
         )
         self.audit.append("run.created", actor=_actor(profile), payload=text_fields("goal", goal), run_id=run_id,
                           profile_id=profile.profile_id)
+        if on_created is not None:
+            try:
+                on_created(run_id)
+            except Exception:  # never leave a run stuck in CREATED
+                log.exception("Linking new run %s failed", run_id)
+                return self._fail(run_id, "internal", (INTERNAL_MESSAGE,), "run.failed")
         return self._plan(run_id, profile)
 
     def answer_clarification(self, profile: Profile, run_id: str, answer: str) -> RunView:
@@ -384,6 +396,20 @@ class PlanningService:
                                                  for item_id, kind, _, source in items]})
         return items
 
+    def _conversation(self, run: RunView, profile: Profile) -> tuple[RecalledMemory, ...]:
+        """Earlier turns of the conversation thread this run was started from, if any: context, never required."""
+        if self.run_context is None:
+            return ()
+        try:
+            items = tuple(self.run_context(profile.profile_id, run.run_id))
+        except Exception:
+            log.exception("Conversation context failed for run %s", run.run_id)
+            return ()
+        if items:  # identifiers only: the conversation text never goes into the audit trail
+            self.audit.append("thread.context_used", actor=SUPERVISOR, run_id=run.run_id,
+                              profile_id=profile.profile_id, payload={"items": len(items)})
+        return items
+
     def _draft_and_validate(self, run: RunView, profile: Profile,
                             interpretation: GoalInterpretation | None = None
                             ) -> tuple[PlanValidation | None, tuple[str, ...]]:
@@ -391,7 +417,7 @@ class PlanningService:
         generator = self.generator_factory()
         errors: tuple[str, ...] = ()
         unconnected = self.unconnected()
-        memories = self._recall(run, profile)
+        memories = (*self._recall(run, profile), *self._conversation(run, profile))
         for attempt in range(1, MAX_PLAN_ATTEMPTS + 1):
             request = PlanRequest(run.goal_text, run.clarifications, tuple(self.catalog), errors, self.clock(),
                                   unconnected, memories, interpretation, run_id=run.run_id)
