@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="AgentOS">
+  <!-- AgentOS mark for dark backgrounds (boot splash, login, dark theme). -->
+  <path d="M14 92 A52 52 0 1 1 106 92" fill="none" stroke="#F3EEE3" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M36 102 V66 A24 24 0 0 1 84 66 V102" fill="none" stroke="#F3EEE3" stroke-width="12"/>
+  <path d="M36 84 H84" stroke="#F3EEE3" stroke-width="8"/>
+  <path d="M54 30 H66 L63.6 48 H56.4 Z" fill="#F3EEE3" stroke="#0F0E0B" stroke-width="3"/>
+  <circle cx="97" cy="27" r="8" fill="#FF7A52"/>
+</svg>

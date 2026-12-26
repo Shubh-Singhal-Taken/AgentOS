@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="AgentOS">
+  <!-- AgentOS mark for 32 px and below (favicon, taskbar, tray): thicker ring and arch, no keystone. -->
+  <path d="M14 92 A52 52 0 1 1 106 92" fill="none" stroke="#17140F" stroke-width="9" stroke-linecap="round"/>
+  <path d="M36 104 V66 A24 24 0 0 1 84 66 V104" fill="none" stroke="#17140F" stroke-width="16"/>
+  <path d="M36 84 H84" stroke="#17140F" stroke-width="12"/>
+  <circle cx="97" cy="25" r="13" fill="#E4572E"/>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 330" role="img" aria-label="AgentOS">
+  <!-- Full lockup: mark + "AgentO" (Bodoni Moda 500; the font must be available) + the traced brush S. -->
+  <g transform="translate(0,62) scale(1.55)">
+    <path d="M14 92 A52 52 0 1 1 106 92" fill="none" stroke="#17140F" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M36 102 V66 A24 24 0 0 1 84 66 V102" fill="none" stroke="#17140F" stroke-width="12"/>
+    <path d="M36 84 H84" stroke="#17140F" stroke-width="8"/>
+    <path d="M54 30 H66 L63.6 48 H56.4 Z" fill="#17140F" stroke="#FBFAF6" stroke-width="3"/>
+    <circle cx="97" cy="27" r="8" fill="#E4572E"/>
+  </g>
+  <text x="220" y="215" font-family="'Bodoni Moda', Didot, Georgia, serif" font-weight="500" font-size="124" fill="#17140F">AgentO</text>
+  <g transform="translate(482,-30) scale(0.4)" fill="#17140F">
+    <path d="M893,285 C925,255 978,215 978,188 C978,165 960,157 940,157 C800,165 575,310 440,425 C395,460 380,490 387,512 C395,532 425,536 455,533 C540,525 640,505 705,505 C680,570 560,610 420,670 C300,722 200,790 155,866 C210,800 320,752 450,700 C600,642 740,595 765,525 C772,505 760,486 735,482 C650,468 540,482 470,490 C455,492 452,480 470,462 C560,360 740,245 905,218 C930,213 935,232 893,285 Z"/>
+  </g>
+</svg>
