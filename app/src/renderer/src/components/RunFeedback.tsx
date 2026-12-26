@@ -2,7 +2,7 @@
  * "Was this helpful?" under a finished run's report. The rating and note are saved as a feedback memory item, so the
  * planner recalls them the next time a similar goal is planned. Rating again replaces the earlier rating.
  */
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { RunRating } from '../../../shared/api'
 import { api } from '../lib/api'
 import { usePolled } from '../lib/usePolled'
@@ -16,6 +16,7 @@ export function RunFeedback({ profileId, runId }: { profileId: string; runId: st
   const [note, setNote] = useState('')
   const { busy, notice, run } = useAction(saved.reload)
   const current = saved.data
+  const titleId = useId()
 
   function rate(rating: RunRating['rating']): void {
     void run(() => api.rateRun(profileId, runId, rating, note.trim()), () => {
@@ -25,9 +26,9 @@ export function RunFeedback({ profileId, runId }: { profileId: string; runId: st
   }
 
   return (
-    <section className="panel" aria-labelledby="feedback-title">
+    <section className="panel" aria-labelledby={titleId}>
       <div className="panel-body stack">
-        <h2 id="feedback-title" className="connector-title">
+        <h2 id={titleId} className="connector-title">
           Was this helpful?
         </h2>
         {current && (

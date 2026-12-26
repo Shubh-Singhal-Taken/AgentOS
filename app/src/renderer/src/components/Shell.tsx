@@ -1,11 +1,13 @@
-/** App shell: top bar (connection and AI model status), left navigation for the nine screens, profile switcher, and the
- * global command bar. */
+/** App shell: top bar (brand, connection and AI model status), left navigation (Home, then the Control room screens),
+ * profile switcher, and the global command bar. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { LlmStatus, Profile } from '../../../shared/api'
+import { Mark } from './Brand'
 import { CommandBar } from './CommandBar'
 import { Icon, type IconName } from './ui'
 
 export type RouteId =
+  | 'home'
   | 'dashboard'
   | 'command'
   | 'workspace'
@@ -16,32 +18,44 @@ export type RouteId =
   | 'audit'
   | 'settings'
 
+/** Home is the everyday conversation; the Control room holds every screen for inspecting and governing runs. */
+export type NavGroup = 'home' | 'control'
+
 export interface NavItem {
   id: RouteId
   label: string
   icon: IconName
+  group: NavGroup
 }
 
 export const NAV: ReadonlyArray<NavItem> = [
-  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-  { id: 'command', label: 'Command Center', icon: 'command' },
-  { id: 'workspace', label: 'Execution Workspace', icon: 'runs' },
-  { id: 'orchestration', label: 'Orchestration', icon: 'graph' },
-  { id: 'approvals', label: 'Approvals', icon: 'approvals' },
-  { id: 'memory', label: 'Memory', icon: 'memory' },
-  { id: 'integrations', label: 'Integrations', icon: 'integrations' },
-  { id: 'audit', label: 'Audit Logs', icon: 'audit' },
-  { id: 'settings', label: 'Settings & Governance', icon: 'settings' }
+  { id: 'home', label: 'Home', icon: 'home', group: 'home' },
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', group: 'control' },
+  { id: 'command', label: 'Command Center', icon: 'command', group: 'control' },
+  { id: 'workspace', label: 'Execution Workspace', icon: 'runs', group: 'control' },
+  { id: 'orchestration', label: 'Orchestration', icon: 'graph', group: 'control' },
+  { id: 'approvals', label: 'Approvals', icon: 'approvals', group: 'control' },
+  { id: 'memory', label: 'Memory', icon: 'memory', group: 'control' },
+  { id: 'integrations', label: 'Integrations', icon: 'integrations', group: 'control' },
+  { id: 'audit', label: 'Audit Logs', icon: 'audit', group: 'control' },
+  { id: 'settings', label: 'Settings & Governance', icon: 'settings', group: 'control' }
 ]
 
-const DEFAULT_ROUTE: RouteId = 'command'
+const NAV_GROUPS: ReadonlyArray<{ id: NavGroup; title: string; hideTitle: boolean }> = [
+  // "Home" would repeat its only item, so that heading is for screen readers only.
+  { id: 'home', title: 'Home', hideTitle: true },
+  { id: 'control', title: 'Control room', hideTitle: false }
+]
+
+const DEFAULT_ROUTE: RouteId = 'home'
 const ROLE_LABEL: Record<Profile['role'], string> = { admin: 'Admin', member: 'Member', auditor: 'Auditor' }
 
+/** Run, approval and conversation IDs all have this shape. */
 const RUN_ID = /^[0-9a-f]{32}$/
 
 export interface Location {
   route: RouteId
-  /** A run ID after the route, as in #workspace/<run id>. Anything else is ignored. */
+  /** An ID after the route, as in #workspace/<run id> or #home/<thread id>. Anything else is ignored. */
   param: string | null
 }
 
@@ -72,6 +86,44 @@ function initials(name: string): string {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('')
+}
+
+interface NavSectionProps {
+  title: string
+  hideTitle: boolean
+  items: ReadonlyArray<NavItem>
+  route: RouteId
+  pendingApprovals: number
+}
+
+function NavSection({ title, hideTitle, items, route, pendingApprovals }: NavSectionProps) {
+  const headingId = `nav-${title.toLowerCase().replace(/\s+/g, '-')}`
+  return (
+    <div>
+      <h2 id={headingId} className={hideTitle ? 'sr-only' : 'label nav-group-title'}>
+        {title}
+      </h2>
+      <ul className="nav-group" aria-labelledby={headingId}>
+        {items.map((item) => (
+          <li key={item.id}>
+            <a
+              className={`nav-item${item.group === 'home' ? ' nav-item-home' : ''}`}
+              href={`#${item.id}`}
+              aria-current={item.id === route ? 'page' : undefined}
+            >
+              <Icon name={item.icon} />
+              {item.label}
+              {item.id === 'approvals' && pendingApprovals > 0 && (
+                <span className="nav-badge" aria-label={`${pendingApprovals} waiting`}>
+                  {pendingApprovals}
+                </span>
+              )}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 interface ShellProps {
@@ -130,9 +182,7 @@ export function Shell({ route, version, llm, profile, profiles, pendingApprovals
     <div className="app">
       <header className="topbar" inert={commandOpen}>
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            A
-          </span>
+          <Mark size={28} />
           AgentOS
         </div>
         <button
@@ -161,16 +211,15 @@ export function Shell({ route, version, llm, profile, profiles, pendingApprovals
         </div>
       </header>
       <nav className="rail" aria-label="Main" inert={commandOpen}>
-        {NAV.map((item) => (
-          <a key={item.id} className="nav-item" href={`#${item.id}`} aria-current={item.id === route ? 'page' : undefined}>
-            <Icon name={item.icon} />
-            {item.label}
-            {item.id === 'approvals' && pendingApprovals > 0 && (
-              <span className="nav-badge" aria-label={`${pendingApprovals} waiting`}>
-                {pendingApprovals}
-              </span>
-            )}
-          </a>
+        {NAV_GROUPS.map((group) => (
+          <NavSection
+            key={group.id}
+            title={group.title}
+            hideTitle={group.hideTitle}
+            items={NAV.filter((item) => item.group === group.id)}
+            route={route}
+            pendingApprovals={pendingApprovals}
+          />
         ))}
         <div className="rail-foot">
           <div className="profile">

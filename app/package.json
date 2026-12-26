@@ -15,6 +15,8 @@
     "dist": "npm run pack:backend && electron-vite build && electron-builder --win nsis --config electron-builder.yml"
   },
   "dependencies": {
+    "@fontsource/bodoni-moda": "6.0.0",
+    "@fontsource/schibsted-grotesk": "6.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

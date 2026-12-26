@@ -6,6 +6,9 @@ export default defineConfig({
   main: {},
   preload: {},
   renderer: {
-    plugins: [react()]
+    plugins: [react()],
+    // Never inline assets as data: URIs. The renderer CSP (index.html) allows fonts and images from 'self' only, so an
+    // inlined font would be blocked; bundled files are served from the app itself.
+    build: { assetsInlineLimit: 0 }
   }
 })

@@ -1,4 +1,5 @@
 /** Plan preview: every step, its agent, tool, risk tier and dependencies, shown before anything can run. */
+import { useId } from 'react'
 import type { Run } from '../../../shared/api'
 import { AgentChip, Callout, Icon, RiskBadge, joinKeys } from '../components/ui'
 
@@ -15,9 +16,11 @@ export function PlanPreview({ run, canRun, starting, startError, onRun, onDiscar
   const missing = run.missing_connectors
   const approvals = run.steps.filter((s) => s.requires_approval).map((s) => s.key)
   const parallel = run.steps.filter((s) => s.depends_on.length === 0).map((s) => s.key)
+  // Unique per preview: Home can show several plans in one conversation.
+  const titleId = useId()
 
   return (
-    <section className="stack plan" aria-labelledby="plan-title">
+    <section className="stack plan" aria-labelledby={titleId}>
       {run.clarifications.length > 0 && (
         <div className="stack">
           <span className="label">You told AgentOS</span>
@@ -31,7 +34,7 @@ export function PlanPreview({ run, canRun, starting, startError, onRun, onDiscar
         </div>
       )}
       <div className="row">
-        <h2 id="plan-title" className="plan-title">
+        <h2 id={titleId} className="plan-title">
           Plan · {run.steps.length} {run.steps.length === 1 ? 'step' : 'steps'}
         </h2>
         {approvals.length > 0 && (

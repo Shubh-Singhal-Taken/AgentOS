@@ -5,15 +5,12 @@ import { FailedRun } from '../components/FailedRun'
 import { navigate } from '../components/Shell'
 import { Callout } from '../components/ui'
 import { api, describeError, errorMessage } from '../lib/api'
+import { EXAMPLE_GOALS } from '../lib/examples'
 import { PlanPreview } from './PlanPreview'
 import { usePolled } from '../lib/usePolled'
 
 const GOAL_LIMIT = 2000
-const EXAMPLES = [
-  'Summarise what changed in #atlas-dev this week and the notes in my Q3 folder',
-  'Set up a 30-minute Project Atlas sync with Alex and Sam next week, email them the agenda and post it in #atlas-dev',
-  'Find this week’s unread client emails and draft short replies'
-]
+const EXAMPLES = EXAMPLE_GOALS
 
 type Phase = 'idle' | 'planning' | 'done'
 

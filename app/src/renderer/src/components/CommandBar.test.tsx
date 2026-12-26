@@ -89,7 +89,8 @@ describe('command bar keyboard handling while open', () => {
     await user.keyboard('{Control>}k{/Control}')
     expect(document.activeElement).toBe(goalField())
     await user.keyboard('{ArrowDown}')
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dashboard' }))
+    // Home is the first screen in the rail, so it is the first row.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Home' }))
     await user.keyboard('{ArrowUp}')
     expect(document.activeElement).toBe(goalField())
   })

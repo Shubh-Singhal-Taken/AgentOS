@@ -1,0 +1,413 @@
+/*
+ * Home: a calm reading column for the conversation, recent conversations at the side, the composer docked below.
+ * Uses the tokens in tokens.css only; motion is opacity and transform and is switched off under reduced motion.
+ */
+.canvas:has(> .home) {
+  max-width: 1240px;
+}
+
+.home {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+  min-height: calc(100vh - var(--topbar-h) - var(--space-6) - var(--space-7));
+}
+
+/* ---------- Recent conversations ---------- */
+.home-threads {
+  position: sticky;
+  top: calc(var(--topbar-h) + var(--space-6));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: calc(100vh - var(--topbar-h) - var(--space-8));
+  overflow-y: auto;
+}
+.home-new {
+  width: 100%;
+  justify-content: flex-start;
+  height: 38px;
+}
+.home-threads-title {
+  margin: var(--space-4) 0 0;
+  padding: 0 10px;
+}
+.home-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.home-thread {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  border-radius: var(--r-control);
+  color: var(--fg);
+  text-decoration: none;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.home-thread:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.home-thread[aria-current='page'] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.home-thread-title {
+  font-weight: 500;
+}
+
+/* ---------- Reading column ---------- */
+.home-main {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: calc(100vh - var(--topbar-h) - var(--space-6) - var(--space-7));
+}
+
+/* ---------- New conversation ---------- */
+.home-empty {
+  padding: var(--space-8) 0 var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  animation: rise-in var(--dur) var(--ease);
+}
+.home-greeting {
+  margin: 0;
+  font: 400 var(--text-display) / 1.05 var(--font-display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.home-greeting em {
+  font-style: italic;
+  color: var(--accent);
+}
+.home-lede {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  line-height: 26px;
+}
+.home-suggestions {
+  margin-top: var(--space-5);
+}
+.home-suggest-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+/* The brand's coral dot: "something is ready for you". */
+.home-ready-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-coral);
+}
+.home-suggestions ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.home-suggestions li {
+  border-bottom: 1px solid var(--border);
+}
+.home-suggestion {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 14px 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.home-suggestion:hover {
+  background: var(--surface);
+}
+.home-suggestion-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+  line-height: 24px;
+}
+.home-suggestion svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--fg-muted);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.home-suggestion:hover svg,
+.home-suggestion:focus-visible svg {
+  transform: translateX(3px);
+  color: var(--accent);
+}
+
+/* ---------- Conversation ---------- */
+.home-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-top: var(--space-5);
+}
+.home-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  animation: rise-in var(--dur) var(--ease);
+}
+.home-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.home-bubble {
+  margin: 0;
+  max-width: min(80%, 620px);
+  padding: 12px 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-bubble) var(--r-bubble) 6px var(--r-bubble);
+  font-size: var(--text-md);
+  line-height: 25px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.home-context-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-muted);
+}
+.home-context-note svg {
+  width: 14px;
+  height: 14px;
+}
+.home-agent {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+.home-agent-sign {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+.home-agent-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-top: 4px;
+}
+.home-reply {
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 25px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.home-status {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg-muted);
+}
+.home-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand-coral);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+.home-progress-link {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.home-progress-link svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Clarifying question and live progress sit on a quiet surface. */
+.home-clarify,
+.home-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+}
+.home-clarify-question {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.home-clarify .input {
+  flex: 1;
+  min-width: 200px;
+}
+.home-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.home-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.home-step-title {
+  overflow-wrap: anywhere;
+}
+.home-approvals,
+.home-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.home-outcome .home-progress-link {
+  margin-left: 0;
+  align-self: flex-start;
+}
+.home-outcome-summary {
+  margin: 0;
+}
+
+/* ---------- Composer ---------- */
+.home-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: auto;
+  padding: var(--space-3) 0 var(--space-4);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.home-composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 10px 10px 10px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 24px;
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.home-composer-box:hover {
+  border-color: var(--fg-muted);
+}
+/* The ring sits on the box; the text box inside keeps no outline of its own. */
+.home-composer-box:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline-offset: 1px;
+}
+.home-composer-box.is-disabled {
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.home-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 240px;
+  padding: 6px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-size: var(--text-md);
+  line-height: 24px;
+}
+.home-composer textarea::placeholder {
+  color: var(--fg-muted);
+}
+.home-send {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-fg);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+.home-send:hover:not([disabled]) {
+  background: var(--accent-hover);
+}
+.home-send:active:not([disabled]) {
+  transform: scale(0.94);
+}
+.home-send[disabled] {
+  background: var(--surface-sunk);
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
+.home-send svg {
+  width: 18px;
+  height: 18px;
+}
+.home-composer-hint {
+  margin: 0;
+  padding: 0 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-3);
+}
+.home-count {
+  margin-left: auto;
+}
+.home-count.is-low {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+@media (max-width: 960px) {
+  .home {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-threads {
+    position: static;
+    max-height: none;
+  }
+}

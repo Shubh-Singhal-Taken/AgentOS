@@ -48,6 +48,11 @@ const APPROVAL: Record<ApprovalStatus, Look> = {
   invalidated: { label: 'Replaced', tone: 'pending', icon: 'pen' }
 }
 
+/** The plain-text label of a run status, as its pill shows it (for example "Partly done"). */
+export function runStatusLabel(status: RunStatus): string {
+  return RUN[status].label
+}
+
 export function stepTone(status: StepStatus): Tone {
   return STEP[status].tone
 }

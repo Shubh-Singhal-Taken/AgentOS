@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { ApiResult, Profile, Run } from '../../../shared/api'
+import { Mark } from '../components/Brand'
 import { FailedRun } from '../components/FailedRun'
 import { Callout } from '../components/ui'
 import { api, describeError, errorMessage } from '../lib/api'
@@ -117,7 +118,7 @@ export function Overlay({ profile }: OverlayProps) {
   return (
     <main className="overlay" aria-label="AgentOS quick command">
       <form className="overlay-bar" onSubmit={handlePlan}>
-        <span className="overlay-mark" aria-hidden="true" />
+        <Mark size={22} className="overlay-mark" />
         <label className="sr-only" htmlFor="overlay-goal">
           What should AgentOS do?
         </label>

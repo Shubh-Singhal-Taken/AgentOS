@@ -1,0 +1,127 @@
+/*
+ * AgentOS design tokens: warm, editorial grounds, ink text, one coral accent (branding/README.md).
+ * Every text pair below was checked for WCAG AA contrast (4.5:1 or better) on --bg, --surface and --surface-2.
+ * --brand-coral is for the mark's dot and other non-text marks only; text and buttons use --accent.
+ */
+:root {
+  /* Grounds and ink */
+  --ink: #17140f;
+  --bg: #f2efe8;
+  --surface: #fbfaf6;
+  --surface-2: #f3eee3;
+  --surface-sunk: #ebe6db;
+  --border: #e4dfd4;
+  --border-strong: #cfc8b9;
+  --fg: var(--ink);
+  --fg-muted: #5e584d; /* 6.1:1 on bg, 6.8:1 on surface, 6.1:1 on surface-2 */
+
+  /* Brand and accent */
+  --brand-coral: #e4572e; /* non-text only */
+  --accent: #b93f1c; /* 4.8:1 on bg, 5.3:1 on surface; white on it 5.5:1 */
+  --accent-hover: #a3361a;
+  --accent-press: #8e2f16;
+  --accent-fg: #ffffff;
+  --accent-soft: #f8e7df; /* accent text on it 4.6:1 */
+
+  /* Status (text on its own tint 5.3:1 or better) */
+  --ok: #2e6b3e;
+  --ok-bg: #e3eddd;
+  --warn: #855400;
+  --warn-bg: #f5e8c8;
+  --danger: #a62b1f;
+  --danger-bg: #f7e0da;
+  --partial: #6a4a9c;
+  --partial-bg: #ece5f3;
+
+  /* Depth: warm-tinted, low and soft */
+  --shadow-1: 0 1px 2px rgb(23 20 15 / 0.04), 0 6px 20px rgb(23 20 15 / 0.06);
+  --shadow-2: 0 2px 6px rgb(23 20 15 / 0.06), 0 24px 56px rgb(23 20 15 / 0.16);
+  --scrim: rgb(23 20 15 / 0.32);
+
+  /* Type */
+  --font-ui: 'Schibsted Grotesk', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Bodoni Moda', Didot, Georgia, serif;
+  --font-mono: 'Cascadia Mono', Consolas, 'SFMono-Regular', Menlo, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 30px;
+  --text-display: 46px;
+
+  /* Space (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* Shape */
+  --r-control: 8px;
+  --r-panel: 14px;
+  --r-bubble: 18px;
+  --r-pill: 999px;
+
+  /* Motion: short, transform and opacity only; switched off under prefers-reduced-motion */
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur: 180ms;
+
+  /* Focus ring */
+  --focus: var(--accent);
+
+  --topbar-h: 60px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f3eee3;
+    --bg: #0f0e0b;
+    --surface: #17150f;
+    --surface-2: #1e1b15;
+    --surface-sunk: #0b0a08;
+    --border: #2c281f;
+    --border-strong: #3d372c;
+    --fg: var(--ink);
+    --fg-muted: #a59c8c; /* 7.1:1 on bg, 6.7:1 on surface, 6.3:1 on surface-2 */
+
+    --brand-coral: #ff7a52;
+    --accent: #ff8a66; /* 8.4:1 on bg; dark text on it 7.9:1 */
+    --accent-hover: #ff9c7d;
+    --accent-press: #ffb096;
+    --accent-fg: #17140f;
+    --accent-soft: #38201a; /* accent text on it 6.5:1 */
+
+    --ok: #7fc98f;
+    --ok-bg: #16261a;
+    --warn: #e9b45a;
+    --warn-bg: #2d2412;
+    --danger: #ff8a7a;
+    --danger-bg: #341a18;
+    --partial: #c4a9f2;
+    --partial-bg: #251e33;
+
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 20px rgb(0 0 0 / 0.28);
+    --shadow-2: 0 2px 6px rgb(0 0 0 / 0.4), 0 24px 56px rgb(0 0 0 / 0.55);
+    --scrim: rgb(0 0 0 / 0.55);
+    color-scheme: dark;
+  }
+}
+
+/* Motion is decoration: people who ask for less get none. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

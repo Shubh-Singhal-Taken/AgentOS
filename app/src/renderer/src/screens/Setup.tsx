@@ -1,6 +1,7 @@
 /** First-run setup: create the first profile, which is always an Admin (it manages integrations and policy). */
 import { useState, type FormEvent } from 'react'
 import type { Profile } from '../../../shared/api'
+import { Lockup } from '../components/Brand'
 import { Callout } from '../components/ui'
 import { api, describeError, errorMessage } from '../lib/api'
 
@@ -33,12 +34,7 @@ export function Setup({ version, onCreated }: SetupProps) {
     <main className="setup">
       <div className="setup-card panel">
         <div className="panel-body">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              A
-            </span>
-            AgentOS
-          </div>
+          <Lockup height={52} className="setup-lockup" />
           <span className="pill st-succeeded setup-status" role="status">
             Backend connected · v{version}
           </span>

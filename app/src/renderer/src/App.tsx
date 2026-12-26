@@ -8,6 +8,7 @@ import { AuditLogs } from './screens/AuditLogs'
 import { CommandCenter } from './screens/CommandCenter'
 import { Dashboard } from './screens/Dashboard'
 import { ComingSoon } from './screens/ComingSoon'
+import { Home } from './screens/Home'
 import { Integrations } from './screens/Integrations'
 import { Memory } from './screens/Memory'
 import { Orchestration } from './screens/Orchestration'
@@ -185,6 +186,8 @@ export function ReadyApp({ version, llm, profile, profiles, onSwitchProfile, onR
 
   function screen() {
     switch (route) {
+      case 'home':
+        return <Home profile={profile} llm={llm} threadId={param} />
       case 'command':
         return <CommandCenter profile={profile} llm={llm} />
       case 'workspace':

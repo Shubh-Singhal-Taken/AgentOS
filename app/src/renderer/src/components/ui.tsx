@@ -3,6 +3,22 @@ import type { ReactNode } from 'react'
 import type { AgentName, RiskTier } from '../../../shared/api'
 
 const PATHS = {
+  home: (
+    <>
+      <path d="M4 11.5L12 5l8 6.5" />
+      <path d="M6.5 10v9.5h11V10" />
+      <path d="M10.5 19.5v-5h3v5" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  send: (
+    <>
+      <path d="M12 19V5" />
+      <path d="M6 11l6-6 6 6" />
+    </>
+  ),
+  chat: <path d="M5 5h14v10H10l-5 4z" />,
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   dashboard: (
     <>
       <rect x="3" y="3" width="7" height="9" rx="1.5" />

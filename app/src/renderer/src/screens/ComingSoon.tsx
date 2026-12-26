@@ -4,7 +4,7 @@ import { NAV } from '../components/Shell'
 
 export type PlannedRoute = Exclude<
   RouteId,
-  'command' | 'workspace' | 'orchestration' | 'approvals' | 'integrations' | 'settings' | 'audit' | 'memory' | 'dashboard'
+  'home' | 'command' | 'workspace' | 'orchestration' | 'approvals' | 'integrations' | 'settings' | 'audit' | 'memory' | 'dashboard'
 >
 
 const PLANNED: Record<PlannedRoute, { day: number; what: string }> = {

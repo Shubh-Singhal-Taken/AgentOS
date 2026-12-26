@@ -1,4 +1,5 @@
 /** The final report of a run. It is built by the backend from recorded step results, never written by the AI model. */
+import { useId } from 'react'
 import type { FinalReport } from '../../../shared/api'
 import { RunStatusPill, StepStatusPill } from './status'
 import { Icon } from './ui'
@@ -7,14 +8,15 @@ export function FinalReportPanel({ report }: { report: FinalReport }) {
   const reasonOf = new Map(report.not_done.map((item) => [item.key, item.reason]))
   const actionKeys = new Set(report.actions.map((action) => action.key))
   const otherNotDone = report.not_done.filter((item) => !actionKeys.has(item.key))
+  const titleId = useId()
   return (
-    <section className="panel report" aria-labelledby="report-title">
+    <section className="panel report" aria-labelledby={titleId}>
       <div className="panel-body">
         <div className="row">
           <span className="label">Final report</span>
           <RunStatusPill status={report.status} />
         </div>
-        <h2 id="report-title" className="report-headline">
+        <h2 id={titleId} className="report-headline">
           {report.headline}
         </h2>
         {report.results.map((result) => (
