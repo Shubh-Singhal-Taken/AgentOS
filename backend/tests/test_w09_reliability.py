@@ -5,6 +5,7 @@ an honest non-success, never a false SUCCEEDED, and retries must stay bounded. A
 every high-impact tool in the catalog (plus a tool raised to high impact by policy): the handler must never run before
 the exact payload is approved, and never after a rejection. Fake connectors only; nothing is sent anywhere.
 """
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -233,7 +234,8 @@ def test_the_planner_is_told_to_use_the_fewest_tools_and_full_folder_paths() -> 
 
     assert "fewest tools" in SYSTEM_PROMPT
     assert "without listing channels" in SYSTEM_PROMPT and "without checking free/busy" in SYSTEM_PROMPT
-    assert 'files.search "folder" must be a full Windows path' in SYSTEM_PROMPT
+    path_form = "a full Windows path" if sys.platform == "win32" else "a full absolute path such as /home/you/Documents"
+    assert f'files.search "folder" must be {path_form}' in SYSTEM_PROMPT
 
 
 def test_the_model_check_reports_no_models_instead_of_crashing_on_a_null_list() -> None:

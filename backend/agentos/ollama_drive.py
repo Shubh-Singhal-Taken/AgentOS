@@ -1,4 +1,9 @@
-"""Resolve a Windows model volume and serve its models with an installed Ollama executable."""
+"""Resolve a Windows model volume and serve its models with an installed Ollama executable.
+
+Model drives need pywin32 (volume identity and a kill-on-close job object), so they work on Windows only. Elsewhere
+this module still imports: no volume is ever found, choosing a models folder is refused with a clear message, and the
+regular Ollama endpoint (a local server or a URL in Settings) is used as before.
+"""
 from __future__ import annotations
 
 import os
@@ -13,18 +18,27 @@ from shutil import which
 from typing import Any
 
 import httpx
-import pywintypes
-import win32api
-import win32file
-import win32job
 
 from agentos.llm.providers import LlmSettings
 from agentos.orchestration.planner import LlmUnavailable
+
+try:
+    import pywintypes
+    import win32api
+    import win32file
+    import win32job
+except ImportError:  # not Windows (pywin32 is installed only there)
+    pywintypes = win32api = win32file = win32job = None  # type: ignore[assignment]
+
+DRIVES_SUPPORTED = win32api is not None
+UNSUPPORTED = "Separate Ollama model drives work only on Windows. Leave the models folder empty to use Ollama's own."
 
 Volume = tuple[str, str, int]
 
 
 def volumes() -> list[Volume]:
+    if not DRIVES_SUPPORTED:
+        return []
     result = []
     for root in win32api.GetLogicalDriveStrings().strip("\0").split("\0"):
         if win32file.GetDriveType(root) not in (2, 3):
@@ -38,6 +52,8 @@ def volumes() -> list[Volume]:
 
 
 def describe(folder: str) -> dict[str, Any]:
+    if not DRIVES_SUPPORTED:
+        raise ValueError(UNSUPPORTED)
     path = Path(folder)
     if not path.drive or len(path.drive) != 2 or not path.is_absolute() or not path.is_dir():
         raise ValueError("Choose an existing local Ollama models folder on a drive.")
@@ -75,6 +91,8 @@ class OllamaServer:
             self.process = None
 
     def serve(self, folder: Path) -> str:
+        if not DRIVES_SUPPORTED:
+            raise LlmUnavailable(UNSUPPORTED)
         with self.lock:
             if self.process and self.process.poll() is None and self.folder == folder:
                 return self.url

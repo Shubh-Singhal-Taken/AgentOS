@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import httpx
@@ -8,7 +9,12 @@ from agentos.db import Database
 from agentos.llm.providers import LlmSettings
 from agentos.ollama_drive import locate, select_model
 
+# Model drives use drive letters, volume serials and job objects (pywin32); on Linux they are reported unavailable,
+# which test_linux_port.py covers.
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="model drives need Windows volumes and pywin32")
 
+
+@windows_only
 def test_changed_letter_resolves_by_volume_identity_and_an_unplugged_drive_falls_back():
     saved = {"root": "G:\\", "label": "MODELS", "serial": 17, "relative": "ollama/models"}
     assert locate(saved, [("H:\\", "MODELS", 17)], exists=lambda _: True) == Path("H:/ollama/models")
@@ -44,6 +50,7 @@ def test_saving_a_drive_preserves_the_previous_cloud_endpoint(monkeypatch):
     assert model_drive(db) is None
 
 
+@windows_only
 def test_volume_probe_skips_unavailable_disks_and_rejects_missing_folders(monkeypatch):
     monkeypatch.setattr(drive.win32api, "GetLogicalDriveStrings", lambda: "F:\\\0G:\\\0")
     monkeypatch.setattr(drive.win32file, "GetDriveType", lambda path: 3 if path.startswith("G") else 4)
@@ -62,6 +69,7 @@ def test_missing_drive_without_a_cloud_choice_is_reported():
         select_model(local, {"label": "Atlas"}, None, resolve=lambda _: None)
 
 
+@windows_only
 def test_server_uses_selected_folder_reuses_its_process_and_stops_it(monkeypatch):
     server = drive.OllamaServer()
     folder = Path("G:/models")

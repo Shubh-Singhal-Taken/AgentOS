@@ -40,6 +40,34 @@ jobs:
       - name: Run backend module self-check
         run: uv run python -m agentos --self-check
 
+  # The backend also ships inside the Linux (Arch + Hyprland) image. Windows-only tests (Windows Search, drive
+  # letters, file attributes, model drives) skip themselves here; test_linux_port.py covers the Linux rules.
+  backend-linux:
+    name: Backend Tests & Self-Check (Linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies (locked)
+        run: uv sync --locked
+
+      - name: Run pytest suite
+        run: uv run pytest -q
+
+      - name: Run backend module self-check
+        run: uv run python -m agentos --self-check
+
   frontend:
     name: Frontend Typecheck & Build
     runs-on: windows-latest

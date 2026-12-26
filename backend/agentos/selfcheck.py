@@ -19,6 +19,14 @@ MODULES = (
     "agentos.settings_store", "agentos.memory_store", "agentos.adaptation", "fastembed", "sqlite_vec",
     "win32com.client", "pythoncom", "send2trash", "pypdf", "docx", "keyring",
 )
+WINDOWS_ONLY_MODULES = frozenset({"win32com.client", "pythoncom"})  # pywin32: Windows Search; not installed on Linux
+
+
+def modules_for(platform: str | None = None) -> tuple[str, ...]:
+    """The modules a build for `platform` (a sys.platform value; default: this machine) must be able to import."""
+    if (platform or sys.platform) == "win32":
+        return MODULES
+    return tuple(name for name in MODULES if name not in WINDOWS_ONLY_MODULES)
 
 
 def _import(name: str) -> Callable[[], str]:
@@ -42,7 +50,7 @@ def _keyring_backend() -> str:
 
 
 def run() -> int:
-    checks: list[tuple[str, Callable[[], str]]] = [(name, _import(name)) for name in MODULES]
+    checks: list[tuple[str, Callable[[], str]]] = [(name, _import(name)) for name in modules_for()]
     checks += [("database", _database), ("keyring backend", _keyring_backend)]
     failed = 0
     for label, check in checks:

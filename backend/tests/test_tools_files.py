@@ -1,6 +1,8 @@
-"""File & Data connector: the path guard, search, read, move and Recycle Bin delete. Uses temp folders only."""
+"""File & Data connector: the path guard, search, read, move and Recycle Bin delete. Uses temp folders only.
+Linux rules are covered in test_linux_port.py."""
 import ctypes
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from agentos.tools.base import ToolContext, ToolError
 from agentos.tools.files import MAX_READ_CHARS, FileScope, FileTools, PathGuard, build_search_sql
 
 CTX = ToolContext(run_id="r" * 32, step_key="S1", profile_id="p" * 32)
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows folders and file attributes")
 
 
 @pytest.fixture()
@@ -38,6 +41,7 @@ def test_guard_rejects_paths_outside_the_selected_folders(workspace: Path, tmp_p
     assert caught.value.error_class == "forbidden"
 
 
+@windows_only
 def test_guard_protects_windows_even_in_whole_pc_mode() -> None:
     guard = PathGuard(FileScope(mode="whole_pc"))
 
@@ -46,6 +50,7 @@ def test_guard_protects_windows_even_in_whole_pc_mode() -> None:
     assert caught.value.error_class == "forbidden"
 
 
+@windows_only
 def test_guard_protects_app_data_inside_the_user_profile() -> None:
     guard = PathGuard(FileScope(mode="user_folders"))
     appdata = Path.home() / "AppData" / "Roaming"
@@ -177,6 +182,7 @@ def test_credential_dotfolders_and_dotfiles_are_never_read(workspace: Path) -> N
         assert caught.value.error_class == "forbidden"
 
 
+@windows_only
 def test_files_inside_a_hidden_folder_are_never_read(workspace: Path) -> None:
     folder = workspace / "private"
     folder.mkdir()

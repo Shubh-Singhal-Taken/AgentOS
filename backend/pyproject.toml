@@ -13,7 +13,7 @@ dependencies = [
     "langchain-ollama~=1.2.0",
     "keyring~=25.7.0",
     "python-dotenv~=1.2",
-    "pywin32==312",
+    "pywin32==312; sys_platform == 'win32'",
     "send2trash~=2.2.0",
     "httpx~=0.29.0",
     "pypdf>=6.4,<8.0",

@@ -1,4 +1,5 @@
-"""SQLite storage: one database per Windows user (%APPDATA%\\AgentOS), WAL mode, numbered migrations.
+"""SQLite storage: one database per user (Windows: %APPDATA%\\AgentOS; Linux: $XDG_DATA_HOME/agentos), WAL mode,
+numbered migrations.
 
 A single connection is shared behind a re-entrant lock; FastAPI runs sync endpoints in a thread pool.
 """
@@ -6,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -29,12 +31,21 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def default_data_dir() -> Path:
-    """%APPDATA%\\AgentOS\\data: a subfolder, because Electron keeps its own browser caches in %APPDATA%\\AgentOS."""
+def _xdg_data_home() -> Path:
+    """$XDG_DATA_HOME, or ~/.local/share when it is unset or not absolute (as the XDG Base Directory spec says)."""
+    value = os.environ.get("XDG_DATA_HOME", "")
+    return Path(value) if value and os.path.isabs(value) else Path.home() / ".local" / "share"
+
+
+def default_data_dir(*, platform: str | None = None) -> Path:
+    """AGENTOS_DATA_DIR if set. On Windows %APPDATA%\\AgentOS\\data: a subfolder, because Electron keeps its own browser
+    caches in %APPDATA%\\AgentOS. Elsewhere $XDG_DATA_HOME/agentos (normally ~/.local/share/agentos)."""
     override = os.environ.get("AGENTOS_DATA_DIR")
     if override:
         return Path(override)
-    return Path(os.environ.get("APPDATA") or Path.home()) / "AgentOS" / "data"
+    if (platform or sys.platform) == "win32":
+        return Path(os.environ.get("APPDATA") or Path.home()) / "AgentOS" / "data"
+    return _xdg_data_home() / "agentos"
 
 
 class Database:

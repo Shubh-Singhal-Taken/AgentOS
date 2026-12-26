@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import httpx
@@ -62,11 +63,22 @@ class GoogleClient:
                               "auth_uri": AUTH_URI, "token_uri": TOKEN_URI, "redirect_uris": ["http://localhost"]}}
 
 
+def is_local_json_path(file: PurePath, platform: str | None = None) -> bool:
+    """A .json file on this computer: on Windows on a drive letter (not a \\\\server\\share network path), elsewhere an
+    absolute path."""
+    if file.suffix.lower() != ".json":
+        return False
+    if (platform or sys.platform) == "win32":
+        return bool(file.drive) and not file.drive.startswith("\\\\")
+    return file.is_absolute()
+
+
 def load_client(path: str) -> GoogleClient:
     """Read a Desktop app OAuth client file. Raises ValueError with a message for the person setting it up."""
     file = Path(path.strip().strip('"'))
-    if not file.drive or file.drive.startswith("\\\\") or file.suffix.lower() != ".json":
-        raise ValueError("Give the full path of the .json file on this computer, for example D:\\Keys\\client.json.")
+    if not is_local_json_path(file):
+        example = r"D:\Keys\client.json" if sys.platform == "win32" else "/home/you/Keys/client.json"
+        raise ValueError(f"Give the full path of the .json file on this computer, for example {example}.")
     if not file.is_file():
         raise ValueError(f"No file at {file}.")
     if file.stat().st_size > MAX_CLIENT_FILE_BYTES:

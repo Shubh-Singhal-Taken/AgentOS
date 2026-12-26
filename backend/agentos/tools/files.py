@@ -1,19 +1,19 @@
 """File & Data connector: find, read, move and recycle files inside the allowed scope.
 
-Never touched, in any scope: Windows, Program Files, ProgramData, AppData (browser profiles, app secrets), other
-Windows users' folders, .ssh, the Recycle Bin, hidden or system files. Deletes go to the Recycle Bin, and moves
-never overwrite. Search uses the Windows Search index when available and falls back to a bounded folder scan.
+Never touched, in any scope: the operating system's own folders, other users' folders, app secrets (.ssh, browser
+profiles, keyrings) and hidden files. On Windows that means Windows, Program Files, ProgramData, AppData, the Recycle
+Bin and hidden or system files; on Linux /etc, /usr, /var, /root and the other system folders listed in
+files_platform. Deletes go to the Recycle Bin (Windows) or the Trash (Linux), and moves never overwrite. Search uses
+the Windows Search index when available and otherwise a bounded folder scan.
 """
 from __future__ import annotations
 
-import ctypes
 import logging
 import math
 import os
 import re
 import shutil
 import stat
-import string
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -26,7 +26,9 @@ from pypdf import PdfReader
 from send2trash import send2trash
 
 from agentos.catalog import FilesMoveArgs, FilesPathArgs, FilesSearchArgs
+from agentos.tools import files_platform
 from agentos.tools.base import ToolContext, ToolError, ToolResult
+from agentos.tools.files_platform import DRIVE_FIXED, ERROR_NOT_SAME_DEVICE  # noqa: F401  (kept importable here)
 
 log = logging.getLogger("agentos.files")
 
@@ -44,8 +46,6 @@ MAX_TERMS = 6
 NAMED_FOLDER_DEPTH = 4  # how deep a folder given by name is looked for below each allowed folder
 NAMED_FOLDER_VISITS = 2000
 NAMED_FOLDER_LIMIT = 5
-DRIVE_FIXED = 3
-ERROR_NOT_SAME_DEVICE = 17  # Windows: rename across drives
 HIDDEN_OR_SYSTEM = stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
 TEXT_SUFFIXES = frozenset({
     ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".log", ".yaml", ".yml", ".xml", ".html", ".htm",
@@ -64,15 +64,6 @@ def is_within(path: Path, root: Path) -> bool:
         return os.path.commonpath([_norm(path), _norm(root)]) == _norm(root)
     except ValueError:  # different drives
         return False
-
-
-def _fixed_drives() -> tuple[Path, ...]:
-    drives = []
-    for letter in string.ascii_uppercase:
-        root = f"{letter}:\\"
-        if os.path.exists(root) and ctypes.windll.kernel32.GetDriveTypeW(root) == DRIVE_FIXED:
-            drives.append(Path(root))
-    return tuple(drives)
 
 
 def _is_hidden_or_system(path: Path) -> bool:
@@ -98,20 +89,7 @@ def sensitive_reason(path: Path) -> str | None:
 
 
 def protected_locations() -> tuple[Path, ...]:
-    env, home = os.environ, Path.home()
-    candidates: list[str] = [
-        env.get("SystemRoot", r"C:\Windows"), env.get("ProgramFiles", r"C:\Program Files"),
-        env.get("ProgramFiles(x86)", ""), env.get("ProgramData", r"C:\ProgramData"), env.get("APPDATA", ""),
-        env.get("LOCALAPPDATA", ""), str(home / "AppData"), str(home / ".ssh"),
-    ]
-    for drive in _fixed_drives():
-        candidates += [str(drive / "$Recycle.Bin"), str(drive / "System Volume Information")]
-    users_dir = home.parent
-    try:
-        candidates += [str(p) for p in users_dir.iterdir() if p.is_dir() and _norm(p) != _norm(home)]
-    except OSError:
-        log.warning("Could not list %s; other users' folders are still outside the default scope", users_dir)
-    return tuple(Path(os.path.realpath(c)) for c in candidates if c)
+    return files_platform.current().protected_locations()
 
 
 @dataclass(frozen=True)
@@ -123,23 +101,43 @@ class FileScope:
         if self.mode == "selected_folders":
             return tuple(Path(os.path.realpath(f)) for f in self.folders)
         if self.mode == "whole_pc":
-            return _fixed_drives()
+            return files_platform.current().whole_pc_roots()
         return (Path(os.path.realpath(Path.home())),)
 
     def to_dict(self) -> dict[str, Any]:
         return {"mode": self.mode, "folders": list(self.folders)}
 
 
+def is_protected(path: Path, protected: tuple[Path, ...], exceptions: tuple[Path, ...] = ()) -> bool:
+    """True if `path` is inside a protected location. An exception (such as /run/media/<user> inside /run) only lifts
+    the protected locations that contain it, never one inside it."""
+    for location in protected:
+        if not is_within(path, location):
+            continue
+        if not any(is_within(path, e) and is_within(e, location) and _norm(e) != _norm(location) for e in exceptions):
+            return True
+    return False
+
+
 class PathGuard:
-    def __init__(self, scope: FileScope, protected: tuple[Path, ...] | None = None) -> None:
+    def __init__(self, scope: FileScope, protected: tuple[Path, ...] | None = None,
+                 exceptions: tuple[Path, ...] | None = None) -> None:
+        """Without `protected`, the platform's protected locations and their exceptions apply; with it, only the
+        `exceptions` given (none by default)."""
         self._scope = scope
         self._roots = scope.roots()
-        self._protected = protected_locations() if protected is None else protected
+        platform = files_platform.current() if protected is None else None
+        self._protected = platform.protected_locations() if platform else protected
+        self._exceptions = exceptions if exceptions is not None else (
+            platform.protected_exceptions() if platform else ())
+
+    def _is_protected(self, resolved: Path) -> bool:
+        return is_protected(resolved, self._protected, self._exceptions)
 
     def allowed(self, path: Path) -> bool:
         resolved = Path(os.path.realpath(path))
         return (any(is_within(resolved, r) for r in self._roots)
-                and not any(is_within(resolved, p) for p in self._protected)
+                and not self._is_protected(resolved)
                 and sensitive_reason(resolved) is None)
 
     def check(self, raw: str, *, must_exist: bool = True) -> Path:
@@ -148,9 +146,10 @@ class PathGuard:
             raise ToolError("validation", "No path was given.")
         candidate = Path(text).expanduser()
         if not candidate.is_absolute():
-            raise ToolError("validation", f"Use a full path such as C:\\Users\\you\\Documents\\notes.txt (got '{text}').")
+            example = files_platform.current().path_example
+            raise ToolError("validation", f"Use a full path such as {example} (got '{text}').")
         resolved = Path(os.path.realpath(candidate))
-        if any(is_within(resolved, p) for p in self._protected):
+        if self._is_protected(resolved):
             raise ToolError("forbidden", f"{resolved} is in a protected location that AgentOS never touches.")
         if not any(is_within(resolved, r) for r in self._roots):
             raise ToolError("forbidden", f"{resolved} is outside the folders AgentOS may use (scope: {self._scope.mode}).")
@@ -298,6 +297,11 @@ class WindowsSearchIndex:
 _DEFAULT_INDEX = object()
 
 
+def _default_index() -> SearchIndex | None:
+    """The Windows Search index on Windows; elsewhere None, so search scans folders."""
+    return WindowsSearchIndex() if files_platform.current().has_search_index else None
+
+
 def _read_text(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".docx":
@@ -313,24 +317,75 @@ def _read_text(path: Path) -> str:
 
 
 def _move_without_overwriting(source: Path, destination: Path) -> None:
-    """Windows' rename never replaces an existing file, so the existence check and the move are one step. Across
-    drives the copy is opened with exclusive create ('xb'), which also fails if the destination appeared meanwhile."""
-    exists = ToolError("validation", f"{destination} already exists. AgentOS never overwrites files.")
+    """The platform's no-replace rename (Windows rename, Linux link + unlink) fails if the destination exists, so the
+    existence check and the move are one step. Across drives or file systems the copy is opened with exclusive create
+    ('xb'), which also fails if the destination appeared meanwhile."""
+    platform = files_platform.current()
     try:
-        os.rename(source, destination)
+        platform.rename_no_replace(source, destination)
         return
     except FileExistsError as exc:
-        raise exists from exc
+        raise _already_exists(destination) from exc
     except OSError as exc:
-        if getattr(exc, "winerror", None) != ERROR_NOT_SAME_DEVICE:
-            raise ToolError("failed", f"Could not move {source.name} ({exc.strerror or type(exc).__name__}).") from exc
+        if not platform.needs_copy(exc):
+            raise ToolError("failed", f"Could not move {source.name} ({_reason(exc)}).") from exc
+    _copy_then_remove(source, destination)
+
+
+def _reason(error: OSError) -> str:
+    return error.strerror or type(error).__name__
+
+
+def _already_exists(destination: Path) -> ToolError:
+    return ToolError("validation", f"{destination} already exists. AgentOS never overwrites files.")
+
+
+def _discard(path: Path) -> bool:
+    """Remove a copy AgentOS made itself. False (and a warning without the name) if it cannot be removed."""
     try:
-        with source.open("rb") as src, destination.open("xb") as dst:
-            shutil.copyfileobj(src, dst)
-    except FileExistsError as exc:
-        raise exists from exc
-    shutil.copystat(source, destination)
-    source.unlink()
+        path.unlink(missing_ok=True)
+        return True
+    except OSError as exc:
+        log.warning("Could not remove an incomplete copy made by a move (%s)", type(exc).__name__)
+        return False
+
+
+def _copy_exclusive(source: Path, destination: Path) -> None:
+    """Copy into a new file (exclusive create, so an existing file is never touched). If the copy fails after the new
+    file was created, for example on a full disk, the partial file is removed so a retry does not find it."""
+    try:
+        with source.open("rb") as src:
+            try:
+                dst = destination.open("xb")
+            except FileExistsError as exc:
+                raise _already_exists(destination) from exc
+            try:
+                with dst:
+                    shutil.copyfileobj(src, dst)
+            except BaseException:
+                _discard(destination)
+                raise
+    except OSError as exc:
+        raise ToolError("failed", f"Could not copy {source.name} ({_reason(exc)}); it was not moved.") from exc
+
+
+def _copy_then_remove(source: Path, destination: Path) -> None:
+    """Move across drives or file systems: copy, carry the file times over (best effort), then remove the original. If
+    the original cannot be removed, the copy is removed instead, so the file is never left in two places."""
+    _copy_exclusive(source, destination)
+    try:
+        shutil.copystat(source, destination)
+    except OSError as exc:  # times and permission bits are a nicety; the content is already complete
+        log.warning("Moved a file without its original times or permissions (%s)", type(exc).__name__)
+    try:
+        source.unlink()
+    except OSError as exc:
+        if _discard(destination):
+            raise ToolError("failed", f"Could not remove {source.name} from its folder after copying it "
+                                      f"({_reason(exc)}), so the copy was removed and the file was not moved.") from exc
+        raise ToolError("failed", f"Could not remove {source.name} from its folder after copying it ({_reason(exc)}), "
+                                  f"and the copy at {destination} could not be removed either. Check both folders."
+                        ) from exc
 
 
 def _modified(path: Path) -> str:
@@ -340,14 +395,15 @@ def _modified(path: Path) -> str:
 class FileTools:
     def __init__(self, scope: Callable[[], FileScope], *, trash: Callable[[str], Any] = send2trash,
                  search_index: SearchIndex | None | object = _DEFAULT_INDEX,
-                 protected: tuple[Path, ...] | None = None) -> None:
+                 protected: tuple[Path, ...] | None = None, exceptions: tuple[Path, ...] | None = None) -> None:
         self._scope = scope
         self._trash = trash
-        self._index: SearchIndex | None = WindowsSearchIndex() if search_index is _DEFAULT_INDEX else search_index  # type: ignore[assignment]
+        self._index: SearchIndex | None = _default_index() if search_index is _DEFAULT_INDEX else search_index  # type: ignore[assignment]
         self._protected = protected
+        self._exceptions = exceptions
 
     def _guard(self) -> PathGuard:
-        return PathGuard(self._scope(), self._protected)
+        return PathGuard(self._scope(), self._protected, self._exceptions)
 
     def _scan(self, guard: PathGuard, roots: tuple[Path, ...], terms: list[str]) -> list[Path]:
         """Walk the scope within fixed limits (files, time and bytes read) and rank files by how many search words
@@ -476,15 +532,17 @@ class FileTools:
         path = self._guard().check(args.path, must_exist=False)
         if path.exists():
             return None
+        trash = files_platform.current().trash_name
         return ToolResult({"recycled": str(path)}, f"{path.name} had already left its folder.",
-                          verification="The file is no longer in its folder; check the Recycle Bin to restore it.")
+                          verification=f"The file is no longer in its folder; check the {trash} to restore it.")
 
     def delete(self, args: FilesPathArgs, context: ToolContext) -> ToolResult:
         path = self._guard().check(args.path)
         if path.is_dir():
             raise ToolError("validation", "Only single files can be deleted.")
+        trash = files_platform.current().trash_name
         self._trash(str(path))
         if path.exists():
-            raise ToolError("failed", f"{path.name} is still there after sending it to the Recycle Bin.")
-        return ToolResult({"recycled": str(path)}, f"Moved {path.name} to the Recycle Bin.",
-                          verification="Checked that the file left its folder; it can be restored from the Recycle Bin.")
+            raise ToolError("failed", f"{path.name} is still there after sending it to the {trash}.")
+        return ToolResult({"recycled": str(path)}, f"Moved {path.name} to the {trash}.",
+                          verification=f"Checked that the file left its folder; it can be restored from the {trash}.")
