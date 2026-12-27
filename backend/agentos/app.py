@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from agentos.api import PROFILE_HEADER, ApiError, router
 from agentos.api_activity import activity_router
 from agentos.api_brief import brief_router
+from agentos.api_graph import graph_router
 from agentos.api_memory import memory_router
 from agentos.api_settings import settings_router
 from agentos.api_stats import stats_router
@@ -133,6 +134,7 @@ def create_app(settings: Settings, services: AppServices | None = None) -> FastA
     app.include_router(threads_router)
     app.include_router(stats_router)
     app.include_router(brief_router)
+    app.include_router(graph_router)
     return app
 
 

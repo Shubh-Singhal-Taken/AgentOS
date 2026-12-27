@@ -4,10 +4,10 @@ The audit log is append-only and hash-chained, so anything written there stays f
 secret-redacted excerpt, the length and a SHA-256 fingerprint of free text (goals, answers, message bodies) instead of
 the text itself. The fingerprint lets someone holding the original prove it matches; it does not reveal it.
 
-Deleting a run removes its plan, approvals, tool calls, attempts, the memory derived from it and the agent's replies
-about it in conversation threads (the person's own turns stay, unlinked). Its audit events stay,
-as the chain requires; after this change they hold only excerpts and metadata. Events written before it may still
-contain full goals, which is recorded as a known limitation.
+Deleting a run removes its plan, approvals, tool calls, attempts, the memory derived from it (including what graph
+memory learned only from it) and the agent's replies about it in conversation threads (the person's own turns stay,
+unlinked). Its audit events stay, as the chain requires; after this change they hold only excerpts and metadata. Events
+written before it may still contain full goals, which is recorded as a known limitation.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from typing import Any
 
 from agentos.db import Database
 from agentos.governance import Role
+from agentos.memory.graph_store import GraphStore
 from agentos.orchestration.states import RunStatus
 from agentos.secret_scan import redact_secrets
 
@@ -26,8 +27,11 @@ SHORT_VALUE_CHARS = 40
 BUSY: frozenset[str] = frozenset({RunStatus.CREATED, RunStatus.PLANNING, RunStatus.QUEUED, RunStatus.RUNNING,
                                   RunStatus.WAITING_FOR_APPROVAL, RunStatus.RETRYING})
 RUN_TABLES = ("memory_usage", "action_attempts", "tool_calls", "approvals", "replans", "plan_steps")
-PROFILE_TABLES = ("memory_usage", "memory_items", "recommendation_states", "team_members", "thread_turns", "threads")
-PROFILE_SETTING_KEYS = ("stats.minutes:{profile_id}", "brief:{profile_id}")  # per-person rows in the settings table
+# Graph tables go relations first, then entities they point at.
+PROFILE_TABLES = ("memory_usage", "memory_items", "recommendation_states", "team_members", "thread_turns", "threads",
+                  "memory_graph_runs", "memory_provenance", "memory_edges", "memory_entities")
+# Per-person rows in the settings table.
+PROFILE_SETTING_KEYS = ("stats.minutes:{profile_id}", "brief:{profile_id}", "graph.team:{profile_id}")
 
 
 def fingerprint(text: str) -> str:
@@ -83,6 +87,8 @@ def delete_run_rows(db: Database, run_id: str, profile_id: str) -> dict[str, int
         (run_id, profile_id)).rowcount
     counts["thread_turns_unlinked"] = db.execute("UPDATE thread_turns SET run_id = NULL WHERE run_id = ?",
                                                  (run_id,)).rowcount
+    # Graph memory: what this run observed goes; people or channels other sources also observed stay.
+    counts["graph_observations"] = GraphStore(db).drop_run(profile_id, run_id)
     counts["runs"] = db.execute("DELETE FROM runs WHERE run_id = ?", (run_id,)).rowcount
     return counts
 

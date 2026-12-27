@@ -39,6 +39,8 @@ from agentos.orchestration.idempotency import RECOVERED as ATTEMPT_RECOVERED
 from agentos.orchestration.idempotency import SUCCEEDED as ATTEMPT_SUCCEEDED
 from agentos.orchestration.idempotency import UNCERTAIN as ATTEMPT_UNCERTAIN
 from agentos.orchestration.idempotency import ActionLedger, AttemptView, action_key
+from agentos.memory.pipelines.episodic import project_run
+from agentos.memory.router import OwnAddresses, no_addresses
 from agentos.memory_store import MemoryStore
 from agentos.secret_scan import redact_secrets
 from agentos.orchestration.plan import PlanDraft, PlanStepDraft, ValidatedStep, validate_plan
@@ -150,8 +152,9 @@ class ExecutionEngine:
                  retry_delays: tuple[float, ...] = RETRY_DELAYS_S, max_parallel: int = MAX_PARALLEL_STEPS,
                  worker_registry: WorkerRegistry | None = None, replanner_factory: ReplannerFactory | None = None,
                  max_replans: int = MAX_REPLAN_ATTEMPTS, resources: ResourceLedger | None = None,
-                 max_active_runs: int = 3) -> None:
+                 max_active_runs: int = 3, own_addresses: OwnAddresses = no_addresses) -> None:
         self.db = db
+        self.own_addresses = own_addresses  # the person's own mailbox: "You" in graph memory, never someone else
         self.audit = audit
         self.catalog = catalog
         self.policy = policy
@@ -901,6 +904,15 @@ class ExecutionEngine:
                                    "counts": report["counts"]})
         if status in (RunStatus.SUCCEEDED, RunStatus.PARTIALLY_SUCCEEDED):
             self._remember_episode(run, status, report)
+        self._remember_graph(run_id)
+
+    def _remember_graph(self, run_id: str) -> None:
+        """Graph memory: the finished run as a task, with the tools it used and who and what its verified results
+        involved. A failure here never affects the run (the next recall retries it)."""
+        try:
+            project_run(self.db, run_id, own=self.own_addresses())
+        except Exception:
+            log.exception("Could not add run %s to graph memory", run_id)
 
     def _remember_episode(self, run: RunView, status: RunStatus, report: dict[str, Any]) -> None:
         """W06: one bounded Episode memory per finished run for its owner: goal, outcome and which actions were done.

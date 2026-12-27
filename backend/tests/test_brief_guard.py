@@ -146,6 +146,7 @@ def test_real_v12_database_migrates_to_v13_with_runs_unrestricted(tmp_path, monk
                        "(?, ?, 'Old goal', 'SUCCEEDED', 't0', 't0')", ("r" * 32, "m" * 32))
         legacy.close()
 
+    monkeypatch.setattr(db_module, "MIGRATIONS", MIGRATIONS[:13])  # preserve this test's original v12-to-v13 assertion
     migrated = Database(str(path))
 
     assert migrated.schema_version() == 13

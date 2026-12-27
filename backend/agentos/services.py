@@ -2,6 +2,7 @@
 fake tools."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -15,12 +16,10 @@ from agentos.governance import Policy
 from agentos.orchestration.approvals import ApprovalService
 from agentos.orchestration.goal import InterpreterFactory
 from agentos.orchestration.executor import ExecutionEngine
-from agentos.adaptation import similar_successful_plan
+from agentos.memory.pipelines.structured import EMAIL
+from agentos.memory.router import MemoryRouter, OwnAddresses, no_addresses
 from agentos.memory.threads import ThreadStore
-from agentos.memory_store import MemoryStore
-from agentos.team import TeamStore
-from agentos.orchestration.planner import (GeneratorFactory, LlmUnavailable, PlanningService, Recall, RecalledMemory,
-                                           RunContext)
+from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanningService, Recall, RunContext
 from agentos.orchestration.replanning import ReplannerFactory
 from agentos.orchestration.resources import BudgetSettings, ResourceLedger
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
@@ -28,9 +27,8 @@ from agentos.profiles import ProfileStore
 from agentos.tools.base import CONNECTOR_LABELS, ToolRegistry
 from agentos.tools.setup import Connections
 
+log = logging.getLogger(__name__)
 LlmStatus = Callable[[], dict[str, Any]]
-RECALL_LIMIT = 5  # remembered items given to the planner per goal
-RECALL_TEAM_LIMIT = 8  # team members the goal mentions
 
 
 def _no_reasoner() -> Reasoner:
@@ -47,23 +45,23 @@ def _unconnected(registry: ToolRegistry, catalog: Catalog) -> Callable[[], tuple
     return labels
 
 
-def _memory_recall(db: Database) -> Recall:
-    store = MemoryStore(db)
+def _memory_recall(db: Database, own_addresses: OwnAddresses) -> Recall:
+    """Confirmed memory items, the team members the goal mentions, the people, channels, meetings and repositories it
+    names with their relations (graph memory), and the outline of a similar plan that succeeded before, merged by the
+    retrieval router. Suggestions an agent saved are never recalled until confirmed."""
+    return MemoryRouter(db, own_addresses=own_addresses).recall
 
-    def recall(profile_id: str, query: str) -> tuple[RecalledMemory, ...]:
-        """Confirmed memory items, the team members the goal mentions, and the outline of a similar plan that
-        succeeded before. Suggestions an agent saved are never recalled until confirmed."""
-        items: list[RecalledMemory] = [(i.item_id, i.type, i.content, i.source or "manual")
-                                       for i in store.search(profile_id, query, limit=RECALL_LIMIT)]
-        team = TeamStore(db)
-        items += [(m.member_id, "team", team.describe(profile_id, m), f"team:{m.member_id}")
-                  for m in team.mentioned_in(profile_id, query)[:RECALL_TEAM_LIMIT]]
-        earlier = similar_successful_plan(db, profile_id, query)
-        if earlier is not None:
-            items.append((earlier[0], "episode", earlier[1], f"plan:{earlier[0]}"))
-        return tuple(items)
 
-    return recall
+def _google_addresses(connections: Connections) -> OwnAddresses:
+    """The connected Google account's address, read when needed (it changes when someone reconnects)."""
+    def read() -> frozenset[str]:
+        try:
+            account = connections.google.account() or ""
+        except Exception:  # the keyring can be locked; graph memory then simply cannot tell which address is yours
+            log.warning("Could not read the connected Google account for graph memory")
+            return frozenset()
+        return frozenset({account.lower()}) if EMAIL.match(account) else frozenset()
+    return read
 
 
 def _thread_context(db: Database) -> RunContext:
@@ -84,6 +82,7 @@ class AppServices:
     approvals: ApprovalService
     engine: ExecutionEngine
     connections: Connections | None = None  # connect/disconnect controls; None when connectors are faked in tests
+    own_addresses: OwnAddresses = no_addresses  # the person's own mailbox, "You" in graph memory
 
     @classmethod
     def create(cls, db: Database, generator_factory: GeneratorFactory, llm_status: LlmStatus,
@@ -92,8 +91,9 @@ class AppServices:
                connections: Connections | None = None, synchronous: bool = False,
                interpreter_factory: InterpreterFactory | None = None,
                replanner_factory: ReplannerFactory | None = None, resource_settings: BudgetSettings | None = None,
-               resources: ResourceLedger | None = None) -> AppServices:
+               resources: ResourceLedger | None = None, own_addresses: OwnAddresses | None = None) -> AppServices:
         audit = AuditLog(db)
+        own_addresses = own_addresses or (_google_addresses(connections) if connections else no_addresses)
         catalog = catalog or default_catalog()
         policy = policy or Policy.default()
         registry = registry or ToolRegistry()  # nothing connected unless the caller provides connectors
@@ -101,16 +101,17 @@ class AppServices:
         resource_settings = resource_settings or BudgetSettings()
         profiles = ProfileStore(db)
         planning = PlanningService(db, audit, catalog, policy, generator_factory,
-                                   unconnected=_unconnected(registry, catalog), recall=_memory_recall(db),
+                                   unconnected=_unconnected(registry, catalog),
+                                   recall=_memory_recall(db, own_addresses),
                                    interpreter_factory=interpreter_factory, budgets=resource_settings,
                                    resources=resources, run_context=_thread_context(db))
         approvals = approvals or ApprovalService(db, audit, expiry_minutes=policy.approval_expiry_minutes)
         engine = ExecutionEngine(db, audit, catalog, policy, registry, approvals, profiles, planning,
                                  reasoner_factory or _no_reasoner, synchronous=synchronous,
                                  replanner_factory=replanner_factory, resources=resources,
-                                 max_active_runs=resource_settings.max_active_runs)
+                                 max_active_runs=resource_settings.max_active_runs, own_addresses=own_addresses)
         return cls(db, audit, profiles, catalog, policy, planning, llm_status, registry, approvals, engine,
-                   connections)
+                   connections, own_addresses)
 
     @property
     def current_policy(self) -> Policy:

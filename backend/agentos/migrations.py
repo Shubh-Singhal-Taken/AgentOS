@@ -350,4 +350,82 @@ MIGRATIONS: list[tuple[int, str]] = [
         ALTER TABLE runs ADD COLUMN unattended_tools_json TEXT;
         """,
     ),
+    (
+        14,
+        """
+        -- Graph memory (P1 task history, P2 people and projects from the person's apps and team directory).
+        -- Relations are bi-temporal: valid_from/valid_to say when a fact held, recorded_at/expired_at when AgentOS
+        -- learned it and when it stopped believing it. A contradicted fact is closed, never deleted. One current row
+        -- per (src, relation, dst).
+        CREATE TABLE memory_entities (
+            entity_id    TEXT PRIMARY KEY,
+            profile_id   TEXT NOT NULL REFERENCES profiles(profile_id),
+            kind         TEXT NOT NULL CHECK (kind IN ('person', 'project', 'meeting', 'channel', 'file', 'app', 'task',
+                                                       'topic', 'tool')),
+            key          TEXT NOT NULL,
+            name         TEXT NOT NULL,
+            detail       TEXT,
+            trust        TEXT NOT NULL CHECK (trust IN ('observed', 'suggested', 'confirmed')),
+            created_at   TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            UNIQUE (profile_id, kind, key)
+        );
+        CREATE INDEX idx_entities_seen ON memory_entities(profile_id, last_seen_at);
+        CREATE TABLE memory_edges (
+            edge_id      TEXT PRIMARY KEY,
+            profile_id   TEXT NOT NULL,
+            src_id       TEXT NOT NULL REFERENCES memory_entities(entity_id) ON DELETE CASCADE,
+            relation     TEXT NOT NULL,
+            dst_id       TEXT NOT NULL REFERENCES memory_entities(entity_id) ON DELETE CASCADE,
+            trust        TEXT NOT NULL CHECK (trust IN ('observed', 'suggested', 'confirmed')),
+            valid_from   TEXT NOT NULL,
+            valid_to     TEXT,
+            recorded_at  TEXT NOT NULL,
+            expired_at   TEXT,
+            last_seen_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_edges_src ON memory_edges(profile_id, src_id, relation);
+        CREATE INDEX idx_edges_dst ON memory_edges(profile_id, dst_id, relation);
+        CREATE UNIQUE INDEX idx_edges_current ON memory_edges(src_id, relation, dst_id)
+            WHERE valid_to IS NULL AND expired_at IS NULL;
+        -- Which sources observed each entity or relation (team:<member>, run:<run>). Removing a source's observations
+        -- removes whatever nothing else observed; forgetting an entity or relation removes its observations.
+        CREATE TABLE memory_provenance (
+            target_id   TEXT NOT NULL,
+            profile_id  TEXT NOT NULL,
+            source      TEXT NOT NULL,
+            run_id      TEXT,
+            observed_at TEXT NOT NULL,
+            name        TEXT,  -- what this source called an entity; the entity's name is worked out from these
+            detail      TEXT,
+            PRIMARY KEY (target_id, source)
+        );
+        CREATE INDEX idx_provenance_run ON memory_provenance(run_id);
+        CREATE INDEX idx_provenance_source ON memory_provenance(profile_id, source);
+        CREATE TRIGGER memory_entities_forget AFTER DELETE ON memory_entities
+        BEGIN
+            DELETE FROM memory_provenance WHERE target_id = OLD.entity_id;
+        END;
+        CREATE TRIGGER memory_edges_forget AFTER DELETE ON memory_edges
+        BEGIN
+            DELETE FROM memory_provenance WHERE target_id = OLD.edge_id;
+        END;
+        -- Runs already turned into graph facts, and when they had finished then: a run that finishes again after a
+        -- retry is projected again.
+        CREATE TABLE memory_graph_runs (
+            run_id       TEXT PRIMARY KEY,
+            profile_id   TEXT NOT NULL,
+            finished_at  TEXT,
+            projected_at TEXT NOT NULL
+        );
+        -- What the person told AgentOS to forget, as a SHA-256 of kind and key (never the name or address), so no
+        -- later run, retry or directory sync learns it again.
+        CREATE TABLE memory_forgotten (
+            profile_id   TEXT NOT NULL,
+            key_sha256   TEXT NOT NULL,
+            forgotten_at TEXT NOT NULL,
+            PRIMARY KEY (profile_id, key_sha256)
+        );
+        """,
+    ),
 ]
