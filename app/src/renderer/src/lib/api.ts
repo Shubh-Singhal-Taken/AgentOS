@@ -5,6 +5,7 @@ import type {
   Approval,
   ApprovalStatus,
   AuditEvent,
+  BriefState,
   AuditFilters,
   ChainCheck,
   Connector,
@@ -19,6 +20,7 @@ import type {
   MemoryUsage,
   MemoryVersion,
   NewTurn,
+  OverlayContext,
   PolicyVersion,
   Profile,
   Recommendation,
@@ -37,7 +39,8 @@ import type {
   ThreadRun,
   ThreadSurface,
   ToolInfo,
-  Turn
+  Turn,
+  WeekStats
 } from '../../../shared/api'
 
 const ACTIVE_PROFILE_KEY = 'agentos.activeProfile'
@@ -175,6 +178,16 @@ export const api = {
   rateRun: (profileId: string, runId: string, rating: RunRating['rating'], note: string) =>
     call<RunRating>('POST', `/api/runs/${runId}/feedback`, { rating, note }, profileId),
   recommendations: (profileId: string) => call<Recommendation[]>('GET', '/api/recommendations', undefined, profileId),
+  // Habit loop: the week's verified work, per-step time estimates, and the morning brief.
+  weekStats: (profileId: string) => call<WeekStats>('GET', '/api/stats/week', undefined, profileId),
+  timeEstimates: (profileId: string) => call<Record<string, number>>('GET', '/api/stats/estimates', undefined, profileId),
+  saveTimeEstimates: (profileId: string, minutes: Record<string, number>) =>
+    call<Record<string, number>>('PUT', '/api/stats/estimates', { minutes }, profileId),
+  brief: (profileId: string) => call<BriefState>('GET', '/api/brief', undefined, profileId),
+  saveBrief: (profileId: string, enabled: boolean, time: string) =>
+    call<BriefState>('PUT', '/api/brief', { enabled, time }, profileId),
+  runBriefNow: (profileId: string) =>
+    call<NonNullable<BriefState['last']>>('POST', '/api/brief/run', undefined, profileId),
   memory: (profileId: string, type: MemoryType | null, query: string) => {
     const params = new URLSearchParams()
     if (type) params.set('type', type)
@@ -214,6 +227,8 @@ export const api = {
     call<Profile[]>('POST', `/api/profiles/${targetId}/role`, { role }, profileId),
   decide: (request: DecisionRequest): Promise<ApiResult<Approval>> => window.agentos.decide(request),
   /** With an approval ID, clicking the notification opens that request in the Approval Center. */
+  /** The overlay's captured context (window, selection, clipboard) for its latest summons. */
+  overlayContext: (): Promise<OverlayContext> => window.agentos.overlayContext(),
   notify: (title: string, body: string, approvalId?: string): Promise<void> =>
     window.agentos.notify(approvalId ? { title, body, approvalId } : { title, body }),
   onOpenApproval: (listener: (approvalId: string) => void): (() => void) => window.agentos.onOpenApproval(listener),

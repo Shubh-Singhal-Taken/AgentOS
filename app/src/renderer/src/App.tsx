@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { LlmStatus, Profile } from '../../shared/api'
 import { Shell, navigate, useHashRoute } from './components/Shell'
 import { Callout } from './components/ui'
+import { useBriefWatch } from './components/home/useBriefWatch'
 import { ApprovalCenter, type ApprovalFocus } from './screens/ApprovalCenter'
 import { AuditLogs } from './screens/AuditLogs'
 import { CommandCenter } from './screens/CommandCenter'
@@ -168,6 +169,8 @@ interface ReadyAppProps {
 export function ReadyApp({ version, llm, profile, profiles, onSwitchProfile, onReload }: ReadyAppProps) {
   const { route, param } = useHashRoute()
   const approvals = useApprovalWatch(profile)
+  // A morning brief prepared on schedule while the app is open raises a notification, like a new approval request.
+  useBriefWatch(profile)
   const [approvalClicks, setApprovalClicks] = useState(0)
 
   // Clicking an approval notification in Windows opens that request through the same route as any other link to it.

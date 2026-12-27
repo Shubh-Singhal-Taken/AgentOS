@@ -1,5 +1,5 @@
 /** The hotkey overlay: plans in one conversation thread, asks before running, and hands the run to the main window. */
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { ApiRequest } from '../../../shared/api'
@@ -8,6 +8,14 @@ import { Overlay } from './Overlay'
 
 const apiMock = vi.mocked(window.agentos.api) as unknown as Mock
 const openRunMock = vi.mocked(window.agentos.openRun)
+const contextMock = vi.mocked(window.agentos.overlayContext)
+const CAPTURED = {
+  id: 1,
+  chips: [
+    { kind: 'window' as const, text: 'Inbox - Mail (thunderbird)' },
+    { kind: 'clipboard' as const, text: 'Atlas launch moved to Friday' }
+  ]
+}
 const THREAD_ID = 'e'.repeat(32)
 const thread = {
   thread_id: THREAD_ID,
@@ -40,6 +48,7 @@ const calls = (method: string, path: string): ApiRequest[] =>
 
 beforeEach(() => {
   standardBackend()
+  contextMock.mockResolvedValue({ id: 0, chips: [] })
 })
 
 describe('Overlay', () => {
@@ -125,5 +134,59 @@ describe('Overlay', () => {
     render(<Overlay profile={auditor} />)
     expect(goalBox().disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Plan' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  describe('captured context', () => {
+    it('shows what was captured and sends only the chips that were kept', async () => {
+      contextMock.mockResolvedValue(CAPTURED)
+      const user = userEvent.setup()
+      render(<Overlay profile={admin} />)
+
+      expect(await screen.findByText('Inbox - Mail (thunderbird)')).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: "Don't send the window" }))
+      await user.type(goalBox(), 'Reply to this{Enter}')
+
+      await screen.findByRole('button', { name: 'Run plan' })
+      expect(calls('POST', '/api/runs')[0].body).toMatchObject({
+        context: [{ kind: 'clipboard', text: 'Atlas launch moved to Friday' }]
+      })
+      expect(screen.queryByText('Atlas launch moved to Friday')).toBeNull() // sent with this goal, not follow-ups
+    })
+
+    it('replaces the chips when the overlay is summoned again', async () => {
+      contextMock.mockResolvedValue(CAPTURED)
+      render(<Overlay profile={admin} />)
+      await screen.findByText('Inbox - Mail (thunderbird)')
+
+      contextMock.mockResolvedValue({ id: 2, chips: [{ kind: 'selection', text: 'Q3 budget draft' }] })
+      await act(async () => {
+        fireEvent.focus(window)
+      })
+
+      expect(await screen.findByText('Q3 budget draft')).toBeTruthy()
+      expect(screen.queryByText('Inbox - Mail (thunderbird)')).toBeNull()
+    })
+
+    it('keeps the chips the person removed when the same summons is focused again', async () => {
+      contextMock.mockResolvedValue(CAPTURED)
+      const user = userEvent.setup()
+      render(<Overlay profile={admin} />)
+      await user.click(await screen.findByRole('button', { name: "Don't send the window" }))
+
+      await act(async () => {
+        fireEvent.focus(window)
+      })
+
+      await waitFor(() => expect(contextMock).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText('Inbox - Mail (thunderbird)')).toBeNull()
+    })
+
+    it('never shows captured context to an Auditor', async () => {
+      contextMock.mockResolvedValue(CAPTURED)
+      render(<Overlay profile={auditor} />)
+
+      await waitFor(() => expect(contextMock).toHaveBeenCalled())
+      expect(screen.queryByText('Inbox - Mail (thunderbird)')).toBeNull()
+    })
   })
 })

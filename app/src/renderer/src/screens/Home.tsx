@@ -8,12 +8,14 @@ import { useCallback, useRef, useState } from 'react'
 import type { LlmStatus, Profile } from '../../../shared/api'
 import { navigate } from '../components/Shell'
 import { Callout } from '../components/ui'
+import { BriefCard } from '../components/home/BriefCard'
 import { Composer } from '../components/home/Composer'
 import { EmptyState } from '../components/home/EmptyState'
 import { AgentReply, AgentTurn, LiveExchange, StatusLine, UserBubble } from '../components/home/Exchange'
 import { ThreadList } from '../components/home/ThreadList'
 import { RUN_POLL_MS, type Entry } from '../components/home/model'
 import { useConversation, type Conversation } from '../components/home/useConversation'
+import { WeekStrip } from '../components/home/WeekStrip'
 import { api } from '../lib/api'
 import { usePolled } from '../lib/usePolled'
 
@@ -131,6 +133,13 @@ export function Home({ profile, llm, threadId, pollMs = RUN_POLL_MS }: HomeProps
     composerRef.current?.focus()
   }
 
+  /** Open a conversation the same way the list's links do: through the #home/<thread id> route. */
+  function openThread(id: string): void {
+    setSendError(null)
+    threads.reload()
+    navigate('home', id)
+  }
+
   function startNew(): void {
     setSendError(null)
     navigate('home')
@@ -177,6 +186,12 @@ export function Home({ profile, llm, threadId, pollMs = RUN_POLL_MS }: HomeProps
             recommendations={suggestions.error ? [] : suggestions.data}
             canSubmit={!isAuditor}
             onPick={pick}
+            week={<WeekStrip profileId={profileId} />}
+            brief={
+              isAuditor ? null : (
+                <BriefCard profileId={profileId} onOpenThread={openThread} onThreadsChanged={threads.reload} />
+              )
+            }
           />
         ) : (
           <ConversationLog conversation={conversation} profile={profile} pollMs={pollMs} announce={announce} />

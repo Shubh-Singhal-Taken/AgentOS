@@ -9,6 +9,7 @@ import { BrowserWindow, app, globalShortcut, ipcMain } from 'electron'
 import { type BackendHandle, startBackend } from './backend'
 import { registerIpc } from './ipc'
 import { createLauncher, launchTarget } from './launch'
+import { captureContext, electronSources } from './capture'
 import { DEFAULT_OVERLAY_SHORTCUT, type OverlayController, createOverlay, registerOverlayShortcut } from './overlay'
 import { SMOKE_SCREENSHOT, runSmoke } from './smoke'
 import { loadRenderer, lockNavigation, secureWebPreferences } from './windows'
@@ -16,6 +17,7 @@ import { loadRenderer, lockNavigation, secureWebPreferences } from './windows'
 const IS_SMOKE = process.argv.includes('--smoke')
 const STARTED_FOR_OVERLAY = launchTarget(process.argv) === 'overlay'
 const OPEN_RUN = 'agentos:open-run'
+const OVERLAY_CONTEXT = 'agentos:overlay-context'
 const RUN_ID = /^[0-9a-f]{32}$/
 
 let backend: BackendHandle | null = null
@@ -70,12 +72,17 @@ function registerOverlayIpc(): void {
     if (window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
     else send()
   })
+  // What was captured when the overlay was summoned. Only the overlay may read it; anything else gets nothing.
+  ipcMain.handle(OVERLAY_CONTEXT, (event) =>
+    overlay?.owns(event.sender) ? overlay.context() : Promise.resolve({ id: 0, chips: [] })
+  )
 }
 
 /** The overlay is never part of a smoke run; a taken shortcut is reported, not fatal (Linux binds it in Hyprland). */
 function startOverlay(): void {
   if (IS_SMOKE) return
-  overlay = createOverlay()
+  const sources = electronSources()
+  overlay = createOverlay(() => captureContext(sources))
   registerOverlayIpc()
   if (!registerOverlayShortcut(DEFAULT_OVERLAY_SHORTCUT, () => overlay?.toggle())) {
     process.stderr.write(`AgentOS overlay: ${DEFAULT_OVERLAY_SHORTCUT} is unavailable; use "agentos --overlay".\n`)

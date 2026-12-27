@@ -4,12 +4,13 @@
  * presses Run; running hides the overlay and opens the run in the main window, where approvals and progress live.
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import type { ApiResult, Profile, Run } from '../../../shared/api'
+import type { ApiResult, ContextChip, Profile, Run } from '../../../shared/api'
 import { Mark } from '../components/Brand'
 import { FailedRun } from '../components/FailedRun'
 import { Callout } from '../components/ui'
 import { api, describeError, errorMessage } from '../lib/api'
 import { PlanPreview } from './PlanPreview'
+import { ContextChips } from '../components/ContextChips'
 
 const GOAL_LIMIT = 2000
 
@@ -25,15 +26,36 @@ export function Overlay({ profile }: OverlayProps) {
   const [error, setError] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
+  const [chips, setChips] = useState<ContextChip[]>([])
   const threadId = useRef<string | null>(null)
+  const contextId = useRef(0)
   const input = useRef<HTMLTextAreaElement>(null)
   const isAuditor = profile.role === 'auditor'
 
-  // The overlay window is reused: every time it is shown again, the cursor goes back to the goal box.
+  // The overlay window is reused: every time it is shown again, the cursor goes back to the goal box and the context
+  // captured for this summons replaces the last one (a removed chip stays removed until the next summons).
   useEffect(() => {
-    const refocus = (): void => input.current?.focus()
+    let active = true
+    const load = (): void => {
+      void api
+        .overlayContext()
+        .then((context) => {
+          if (!active || context.id === contextId.current) return
+          contextId.current = context.id
+          setChips(context.chips)
+        })
+        .catch(() => undefined) // no context is fine: the overlay works without it
+    }
+    const refocus = (): void => {
+      input.current?.focus()
+      load()
+    }
+    load()
     window.addEventListener('focus', refocus)
-    return () => window.removeEventListener('focus', refocus)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refocus)
+    }
   }, [])
 
   async function ensureThread(): Promise<string> {
@@ -68,9 +90,15 @@ export function Overlay({ profile }: OverlayProps) {
     if (!text || isPlanning || isAuditor) return
     setRun(null)
     setStartError(null)
+    const sent = chips
+    const summons = contextId.current
     void track(
-      async () => api.submitGoalInThread(profile.profile_id, await ensureThread(), text),
-      () => setGoal('')
+      async () => api.submitGoalInThread(profile.profile_id, await ensureThread(), text, sent),
+      () => {
+        if (contextId.current !== summons) return // summoned again meanwhile: leave the new goal and context alone
+        setGoal('')
+        setChips([]) // context goes with the goal it was captured for, not with follow-ups
+      }
     )
   }
 
@@ -138,6 +166,9 @@ export function Overlay({ profile }: OverlayProps) {
           Plan
         </button>
       </form>
+      {!isAuditor && chips.length > 0 && (
+        <ContextChips chips={chips} onRemove={(index) => setChips((current) => current.filter((_, i) => i !== index))} />
+      )}
 
       <div className="overlay-body">
         {isPlanning && (

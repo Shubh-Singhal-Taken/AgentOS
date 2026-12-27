@@ -57,6 +57,18 @@ const waiting: Run = {
   steps: [step('S3', { title: 'Post the agenda in Slack', status: 'awaiting_approval', requires_approval: true })]
 }
 
+/** A week with nothing in it: the week line stays hidden. */
+const quietWeek = {
+  period: { start: '2026-12-20', end: '2026-12-27', days: 7 },
+  runs: { succeeded: 0, partly_succeeded: 0, failed: 0, total: 0 },
+  steps_automated: 0,
+  approvals_given: 0,
+  estimated_minutes_saved: 0,
+  by_tool: [],
+  is_estimate: true,
+  method: 'Estimated from per-step minutes.'
+}
+
 type Reply = unknown
 const FAIL = Symbol('fail')
 const fail = (message: string): Reply => ({ [FAIL]: message })
@@ -76,6 +88,8 @@ function backend(routes: (request: ApiRequest) => Reply = () => undefined): void
 function defaults(request: ApiRequest): Reply {
   if (request.method === 'GET' && request.path.startsWith('/api/threads?')) return []
   if (request.method === 'GET' && request.path === '/api/recommendations') return []
+  if (request.method === 'GET' && request.path === '/api/brief') return { enabled: false, time: '08:30', last: null }
+  if (request.method === 'GET' && request.path === '/api/stats/week') return quietWeek
   if (request.method === 'POST' && request.path === '/api/threads') return { ...homeThread, title: null, turn_count: 0 }
   if (request.method === 'POST' && request.path === '/api/runs') return { ...plannedRun, thread_turn: null }
   if (request.method === 'GET' && request.path === `/api/threads/${THREAD_ID}`) return { thread: homeThread, turns: [] }

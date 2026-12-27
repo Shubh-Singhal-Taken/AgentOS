@@ -241,6 +241,59 @@ export interface Recommendation {
   last_at: string
   /** How similar goals were grouped: by meaning (local model) or by shared words. */
   matched_by: 'meaning' | 'words'
+  /** When the goal is usually run, in local time. Due goals come first in the list. */
+  pattern?: TimePattern
+}
+
+export interface TimePattern {
+  weekday: string | null
+  part_of_day: 'morning' | 'afternoon' | 'evening' | 'night' | null
+  /** Today and this part of the day match the pattern, and the goal has not run yet today. */
+  due_now: boolean
+  /** e.g. "You usually run this on Fridays in the morning." Empty when there is no pattern. */
+  reason: string
+}
+
+export interface ToolMinutes {
+  tool: string
+  steps: number
+  minutes_each: number
+  minutes: number
+}
+
+/** The person's last seven days. Only verified steps count; the minutes are an estimate they can tune. */
+export interface WeekStats {
+  period: { start: string; end: string; days: number }
+  runs: { succeeded: number; partly_succeeded: number; failed: number; total: number }
+  steps_automated: number
+  approvals_given: number
+  estimated_minutes_saved: number
+  by_tool: ToolMinutes[]
+  is_estimate: true
+  /** How the estimate is worked out, for the tooltip. */
+  method: string
+}
+
+/** 'preparing' while the backend is still planning it; final records replace it with the same `at`. */
+export type BriefOutcome = 'preparing' | 'auto_ran' | 'needs_review' | 'failed'
+
+export interface BriefRecord {
+  /** Local date the brief was for, YYYY-MM-DD. */
+  date: string
+  run_id: string | null
+  thread_id: string | null
+  outcome: BriefOutcome
+  /** Why it did not run by itself, or why it failed. */
+  note: string
+  at: string
+  trigger: 'schedule' | 'manual'
+}
+
+export interface BriefState {
+  enabled: boolean
+  /** Local time, HH:MM. */
+  time: string
+  last: BriefRecord | null
 }
 
 export type MemoryStatus = 'active' | 'suggested'
@@ -472,4 +525,12 @@ export interface AgentOsBridge {
   /** In the main window: calls `listener` with a run ID the overlay asked to open. Returns a function that stops
    * listening. */
   onOpenRun: (listener: (runId: string) => void) => () => void
+  /** In the overlay: what was captured when it was last summoned. The ID changes with every summons. */
+  overlayContext: () => Promise<OverlayContext>
+}
+
+/** Context read when the overlay was summoned (window, selection, clipboard), shown as removable chips. */
+export interface OverlayContext {
+  id: number
+  chips: ContextChip[]
 }

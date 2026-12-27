@@ -10,7 +10,8 @@ const bridge: AgentOsBridge = {
   notify: vi.fn(async () => undefined),
   onOpenApproval: vi.fn(() => () => undefined),
   openRun: vi.fn(async () => undefined),
-  onOpenRun: vi.fn(() => () => undefined)
+  onOpenRun: vi.fn(() => () => undefined),
+  overlayContext: vi.fn(async () => ({ id: 0, chips: [] }))
 }
 window.agentos = bridge
 

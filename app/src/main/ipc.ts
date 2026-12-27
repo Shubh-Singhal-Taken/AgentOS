@@ -72,7 +72,14 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['POST', /^\/api\/threads$/],
   ['GET', new RegExp(`^/api/threads/${HEX_ID}(\\?limit=\\d{1,3})?$`)],
   ['POST', new RegExp(`^/api/threads/${HEX_ID}/turns$`)],
-  ['DELETE', new RegExp(`^/api/threads/${HEX_ID}$`)]
+  ['DELETE', new RegExp(`^/api/threads/${HEX_ID}$`)],
+  // Habit loop: the person's own week (verified work only), their time estimates, and their morning brief.
+  ['GET', /^\/api\/stats\/week$/],
+  ['GET', /^\/api\/stats\/estimates$/],
+  ['PUT', /^\/api\/stats\/estimates$/],
+  ['GET', /^\/api\/brief$/],
+  ['PUT', /^\/api\/brief$/],
+  ['POST', /^\/api\/brief\/run$/]
   // Approval decisions are deliberately absent: they go through agentos:decide (native confirmation, see decide.ts).
 ]
 
