@@ -341,4 +341,13 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX idx_thread_turns_created ON thread_turns(created_at);
         """,
     ),
+    (
+        13,
+        """
+        -- A run started without anyone pressing Run (the morning brief) may only use the tools listed here, as a JSON
+        -- array; the executor refuses anything else, including steps added later by recovery replanning. NULL for
+        -- every run a person started.
+        ALTER TABLE runs ADD COLUMN unattended_tools_json TEXT;
+        """,
+    ),
 ]

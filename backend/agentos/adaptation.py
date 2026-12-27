@@ -7,9 +7,11 @@ the item stays linked to its run even if the person edits it on the Memory scree
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from agentos.brief_goal import BRIEF_GOAL
 from agentos.db import Database, utc_now
 from agentos.memory_store import MemoryItem, MemoryStore
 from agentos.similarity import Similarity
@@ -26,6 +28,9 @@ MAX_NOTE = 500
 MAX_GOAL_IN_FEEDBACK = 300
 RATING_TEXT: dict[str, str] = {"up": "helpful", "down": "not helpful"}
 RATINGS = ("up", "down")
+PATTERN_SHARE = 0.6  # share of a goal's runs that must fall on the same weekday (or part of day) to call it usual
+PATTERN_MIN_RUNS = 2
+PARTS_OF_DAY = (("morning", 5, 12), ("afternoon", 12, 17), ("evening", 17, 22))  # local hours; the rest is night
 
 
 def _prefix(goal: str, rating: Rating) -> str:
@@ -81,25 +86,59 @@ def _goal_similarity(db: Database) -> Similarity:
     return Similarity(db.embedder, semantic_threshold=SEMANTIC_GOAL_SIMILARITY, keyword_threshold=KEYWORD_GOAL_OVERLAP)
 
 
-def recommendations(db: Database, profile_id: str) -> list[dict[str, Any]]:
+def _part_of_day(moment: datetime) -> str:
+    hour = moment.hour
+    return next((name for name, start, end in PARTS_OF_DAY if start <= hour < end), "night")
+
+
+def _usual(values: list[str]) -> str | None:
+    """The value most runs share, if at least PATTERN_SHARE of them (and PATTERN_MIN_RUNS) do."""
+    if not values:
+        return None
+    value, count = Counter(values).most_common(1)[0]
+    return value if count >= PATTERN_MIN_RUNS and count / len(values) >= PATTERN_SHARE else None
+
+
+def time_pattern(created_at: list[str], now: datetime, *, local_zone: bool = False) -> dict[str, Any]:
+    """When a recurring goal is usually run, in the time zone of `now` (or, with local_zone, the machine's zone as it
+    was on each run's date, so daylight saving does not shift past runs): a weekday and a part of the day, each only if
+    most runs agree. It is due now when today and this part of the day match and it has not run yet today."""
+    moments = [datetime.fromisoformat(ts.replace("Z", "+00:00")) for ts in created_at]
+    local = [m.astimezone() if local_zone else m.astimezone(now.tzinfo) for m in moments]
+    weekday = _usual([moment.strftime("%A") for moment in local])
+    part = _usual([_part_of_day(moment) for moment in local])
+    ran_today = any(moment.date() == now.date() for moment in local)
+    matches = (weekday is None or weekday == now.strftime("%A")) and (part is None or part == _part_of_day(now))
+    due = (weekday is not None or part is not None) and matches and not ran_today
+    when = " ".join(w for w in (f"on {weekday}s" if weekday else "", f"in the {part}" if part else "") if w)
+    return {"weekday": weekday, "part_of_day": part, "due_now": due,
+            "reason": f"You usually run this {when}." if when else ""}
+
+
+def recommendations(db: Database, profile_id: str, now: datetime | None = None) -> list[dict[str, Any]]:
     """Goals this profile keeps asking for in similar words (semantic match with the local model, word overlap
-    without it), run at least RECOMMEND_AFTER times, most recent first, minus those it dismissed or snoozed."""
-    rows = db.query("SELECT goal_text, created_at FROM runs WHERE profile_id = ? ORDER BY created_at DESC LIMIT ?",
-                    (profile_id, MAX_RECENT_RUNS))
+    without it), run at least RECOMMEND_AFTER times, minus those it dismissed or snoozed. Goals whose usual time is
+    now come first; the rest stay most recent first. `now` defaults to the machine's local time."""
+    local_zone = now is None  # the machine's zone, with its own daylight-saving rules for each past run
+    now = now or datetime.now().astimezone()
+    rows = db.query("SELECT goal_text, created_at FROM runs WHERE profile_id = ? AND goal_text != ? "
+                    "ORDER BY created_at DESC LIMIT ?", (profile_id, BRIEF_GOAL, MAX_RECENT_RUNS))  # briefs come by themselves
     similarity = _goal_similarity(db)
     groups: list[dict[str, Any]] = []  # newest first: the first goal of a group is its newest wording
     for row in rows:
         group = next((g for g in groups if similarity.alike(g["goal_text"], row["goal_text"])), None)
         if group is None:
-            groups.append({"goal_text": row["goal_text"], "keys": {goal_key(row["goal_text"])}, "runs": 1,
-                           "last_at": row["created_at"]})
+            groups.append({"goal_text": row["goal_text"], "keys": {goal_key(row["goal_text"])},
+                           "times": [row["created_at"]]})
         else:
-            group["runs"] += 1
+            group["times"].append(row["created_at"])
             group["keys"].add(goal_key(row["goal_text"]))
     hidden = _hidden(db, profile_id, utc_now())
-    shown = [{"goal_text": g["goal_text"], "goal_key": goal_key(g["goal_text"]), "runs": g["runs"],
-              "last_at": g["last_at"], "matched_by": "meaning" if similarity.semantic else "words"}
-             for g in groups if g["runs"] >= RECOMMEND_AFTER and not (g["keys"] & hidden)]
+    shown = [{"goal_text": g["goal_text"], "goal_key": goal_key(g["goal_text"]), "runs": len(g["times"]),
+              "last_at": g["times"][0], "matched_by": "meaning" if similarity.semantic else "words",
+              "pattern": time_pattern(g["times"], now, local_zone=local_zone)}
+             for g in groups if len(g["times"]) >= RECOMMEND_AFTER and not (g["keys"] & hidden)]
+    shown.sort(key=lambda r: not r["pattern"]["due_now"])  # stable: due goals first, recency kept within each
     return shown[:MAX_RECOMMENDATIONS]
 
 

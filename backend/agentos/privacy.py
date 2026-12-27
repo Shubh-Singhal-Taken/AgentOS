@@ -27,6 +27,7 @@ BUSY: frozenset[str] = frozenset({RunStatus.CREATED, RunStatus.PLANNING, RunStat
                                   RunStatus.WAITING_FOR_APPROVAL, RunStatus.RETRYING})
 RUN_TABLES = ("memory_usage", "action_attempts", "tool_calls", "approvals", "replans", "plan_steps")
 PROFILE_TABLES = ("memory_usage", "memory_items", "recommendation_states", "team_members", "thread_turns", "threads")
+PROFILE_SETTING_KEYS = ("stats.minutes:{profile_id}", "brief:{profile_id}")  # per-person rows in the settings table
 
 
 def fingerprint(text: str) -> str:
@@ -120,5 +121,8 @@ def delete_profile(db: Database, profile_id: str) -> dict[str, int]:
         for table in PROFILE_TABLES:
             count = db.execute(f"DELETE FROM {table} WHERE profile_id = ?", (profile_id,)).rowcount  # noqa: S608
             totals[table] = totals.get(table, 0) + count
+        keys = tuple(key.format(profile_id=profile_id) for key in PROFILE_SETTING_KEYS)
+        totals["settings"] = db.execute(f"DELETE FROM settings WHERE key IN ({', '.join('?' * len(keys))})",  # noqa: S608
+                                        keys).rowcount
         totals["profiles"] = db.execute("DELETE FROM profiles WHERE profile_id = ?", (profile_id,)).rowcount
         return totals

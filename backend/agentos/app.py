@@ -20,9 +20,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agentos.api import PROFILE_HEADER, ApiError, router
 from agentos.api_activity import activity_router
+from agentos.api_brief import brief_router
 from agentos.api_memory import memory_router
 from agentos.api_settings import settings_router
+from agentos.api_stats import stats_router
 from agentos.api_threads import threads_router
+from agentos.brief import BriefDeps, BriefRunner
 from agentos.memory.threads import ThreadStore
 from agentos.orchestration.states import InvalidTransition
 from agentos.services import AppServices
@@ -92,6 +95,7 @@ def _register_error_handlers(app: FastAPI) -> None:
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
+    app.state.brief.stop()
     app.state.services.engine.shutdown()
 
 
@@ -107,6 +111,7 @@ def create_app(settings: Settings, services: AppServices | None = None) -> FastA
         log.warning("Resumed %d run(s) interrupted by the last shutdown.", resumed)
     _purge_expired_threads(app.state.services)
     app.state.services.engine.start_background()
+    app.state.brief = _brief_runner(app.state.services)
     expected = settings.token.encode()
 
     @app.middleware("http")
@@ -126,7 +131,19 @@ def create_app(settings: Settings, services: AppServices | None = None) -> FastA
     app.include_router(memory_router)
     app.include_router(activity_router)
     app.include_router(threads_router)
+    app.include_router(stats_router)
+    app.include_router(brief_router)
     return app
+
+
+def _brief_runner(services: AppServices) -> BriefRunner:
+    """The morning brief scheduler. Tests drive the engine synchronously and call the runner themselves."""
+    background = not services.engine.synchronous
+    runner = BriefRunner(BriefDeps(services.db, services.audit, services.profiles, services.planning, services.engine),
+                         background=background)
+    if background:
+        runner.start()
+    return runner
 
 
 def _purge_expired_threads(services: AppServices) -> None:

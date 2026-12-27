@@ -30,6 +30,8 @@ from agentos.catalog import Catalog, ToolSpec
 from agentos.db import Database, utc_now
 from agentos.governance import Decision, Policy, RiskTier
 from agentos.orchestration import approvals as ap
+from agentos.orchestration.unattended import REFUSED as REFUSED_UNATTENDED
+from agentos.orchestration.unattended import allowed_tools, permits
 from agentos.orchestration.approvals import ApprovalError, ApprovalService, ApprovalView, payload_hash
 from agentos.orchestration.idempotency import DONE as ATTEMPT_DONE
 from agentos.orchestration.idempotency import FAILED as ATTEMPT_FAILED
@@ -767,6 +769,11 @@ class ExecutionEngine:
         combined = PlanDraft(summary=candidate.summary, steps=[*original, *candidate.steps])
         validation = validate_plan(combined, self.catalog, self.policy, owner.role)
         errors.extend(validation.errors)
+        allowed = allowed_tools(self.db, run.run_id)
+        for step in validation.steps:
+            if step.key in keys and not permits(allowed, step.tool, step.risk_tier is RiskTier.READ,
+                                                step.requires_approval):
+                errors.append(f"{step.key}: {REFUSED_UNATTENDED}")
         if errors:
             raise ReplanInvalid(tuple(errors))
         return tuple(step for step in validation.steps if step.key in keys)
@@ -992,6 +999,9 @@ class ExecutionEngine:
             except WorkerToolError as exc:
                 raise StepFailure("forbidden", str(exc)) from exc
             args, decision = self._prepare(ctx, spec)
+            if not permits(allowed_tools(self.db, run_id), spec.name, decision.tier is RiskTier.READ,
+                           decision.requires_approval or ctx.step.requires_approval):
+                raise StepFailure("forbidden", REFUSED_UNATTENDED)
             if decision.requires_approval or ctx.step.requires_approval:
                 self._request_approval(ctx, spec, args, decision)
                 return
