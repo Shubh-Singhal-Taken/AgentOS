@@ -5,6 +5,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import type { KeyStatus, SettingsData } from '../../../shared/api'
 import { api } from '../lib/api'
+import { ModelBackups } from './ModelBackups'
 import { Callout } from './ui'
 import { NoticeView, useAction } from './useAction'
 
@@ -62,7 +63,7 @@ export function ModelSection({ data, profileId, onChanged }: SectionProps) {
     >
       <div className="row">
         <span className={`pill ${llm.configured ? 'st-succeeded' : 'st-failed'}`}>
-          {llm.configured ? 'Ready' : 'Not ready'}
+          {!llm.configured ? 'Not ready' : llm.primary_ready === false ? 'Ready (backup)' : 'Ready'}
         </span>
         <span className="mono small">
           {llm.label} · {llm.model || 'no model'}
@@ -143,6 +144,7 @@ export function ModelSection({ data, profileId, onChanged }: SectionProps) {
         </form>
       )}
       <NoticeView notice={notice} />
+      <ModelBackups data={data} profileId={profileId} onChanged={onChanged} />
     </Section>
   )
 }

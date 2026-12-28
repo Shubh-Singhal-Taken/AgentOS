@@ -5,6 +5,7 @@ import type {
   Approval,
   ApprovalStatus,
   AuditEvent,
+  BackupModel,
   BriefState,
   AuditFilters,
   ChainCheck,
@@ -210,6 +211,8 @@ export const api = {
   saveLlm: (profileId: string, body: { provider: string; model: string; base_url: string; models_folder?: string }) =>
     call<SettingsChange>('POST', '/api/settings/llm', body, profileId),
   resetLlm: (profileId: string) => call<SettingsChange>('POST', '/api/settings/llm/reset', undefined, profileId),
+  saveFallbacks: (profileId: string, models: BackupModel[]) =>
+    call<SettingsChange>('POST', '/api/settings/llm/fallbacks', { models }, profileId),
   saveKey: (profileId: string, name: string, value: string) =>
     call<SettingsChange>('POST', `/api/settings/keys/${name}`, { value }, profileId),
   removeKey: (profileId: string, name: string) =>

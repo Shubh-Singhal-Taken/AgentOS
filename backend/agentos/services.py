@@ -13,6 +13,7 @@ from agentos.catalog import Catalog, default_catalog
 from agentos.credentials import get_secret, load_dev_env
 from agentos.db import Database
 from agentos.governance import Policy
+from agentos.llm.failover import Switch, SwitchHook
 from agentos.orchestration.approvals import ApprovalService
 from agentos.orchestration.goal import InterpreterFactory
 from agentos.orchestration.executor import ExecutionEngine
@@ -23,6 +24,7 @@ from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, Plan
 from agentos.orchestration.replanning import ReplannerFactory
 from agentos.orchestration.resources import BudgetSettings, ResourceLedger
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
+from agentos.privacy import SUMMARY_CHARS, excerpt
 from agentos.profiles import ProfileStore
 from agentos.tools.base import CONNECTOR_LABELS, ToolRegistry
 from agentos.tools.setup import Connections
@@ -62,6 +64,16 @@ def _google_addresses(connections: Connections) -> OwnAddresses:
             return frozenset()
         return frozenset({account.lower()}) if EMAIL.match(account) else frozenset()
     return read
+
+
+def _audit_switch(audit: AuditLog) -> SwitchHook:
+    """Record each AI model switch: which part of AgentOS, which models could not answer and why (a short excerpt with
+    secrets removed), and which model answered instead. Never prompts, outputs or keys."""
+    def record(switch: Switch) -> None:
+        audit.append("llm.failover", actor="system:llm", payload={
+            "component": switch.component, "failed": list(switch.failed), "used": switch.used,
+            "reasons": [excerpt(reason, SUMMARY_CHARS) for reason in switch.reasons]})
+    return record
 
 
 def _thread_context(db: Database) -> RunContext:
@@ -135,7 +147,7 @@ class AppServices:
     def default(cls) -> AppServices:
         from agentos.llm.providers import (LlmSettings, interpreter_factory, planner_factory, reasoner_factory,
                                            replanner_factory)
-        from agentos.settings_store import active_model, active_model_status, load_budgets, load_policy
+        from agentos.settings_store import active_model, active_model_status, load_budgets, load_fallbacks, load_policy
         from agentos.tools.setup import build_connectors
 
         load_dev_env()
@@ -147,15 +159,17 @@ class AppServices:
         def read_llm() -> LlmSettings:  # read on every request, so a model or key saved in Settings works without a restart
             return active_model(db, start=True)[0]
 
+        models = {"read_fallbacks": lambda: load_fallbacks(db), "on_switch": _audit_switch(AuditLog(db)),
+                  "usage": resources.record_usage}
         return cls.create(
             db,
-            planner_factory(read_llm, get_secret, usage=resources.record_usage),
+            planner_factory(read_llm, get_secret, **models),
             lambda: active_model_status(db, get_secret),
             load_policy(db),
             registry=registry,
-            reasoner_factory=reasoner_factory(read_llm, get_secret, usage=resources.record_usage),
-            interpreter_factory=interpreter_factory(read_llm, get_secret, usage=resources.record_usage),
-            replanner_factory=replanner_factory(read_llm, get_secret, usage=resources.record_usage),
+            reasoner_factory=reasoner_factory(read_llm, get_secret, **models),
+            interpreter_factory=interpreter_factory(read_llm, get_secret, **models),
+            replanner_factory=replanner_factory(read_llm, get_secret, **models),
             resource_settings=resource_settings, resources=resources,
             connections=connections,
         )

@@ -157,6 +157,68 @@ def validated_llm(provider: str, model: str, base_url: str) -> dict[str, str]:
     return {"provider": provider, "model": model, "base_url": url}
 
 
+FALLBACKS_KEY = "llm.fallbacks"
+MAX_FALLBACKS = 3
+LOCAL_ONLY = ("While the chosen model runs on this computer, backups must run on it too: AgentOS never sends your "
+              "goals to the cloud on its own. Choose a cloud model as the main one if you want cloud backups.")
+ONE_ENDPOINT = ("Only one OpenAI-compatible endpoint can be used at a time, because there is one endpoint key "
+                "(AGENTOS_LLM_API_KEY). Use the same endpoint address, or choose Gemini or Groq for this backup.")
+
+
+def _identity(settings: LlmSettings) -> tuple[str, str, str]:
+    return settings.provider, settings.model, settings.base_url
+
+
+def endpoint_hosts(*models: LlmSettings) -> set[str]:
+    """The OpenAI-compatible endpoint hosts among these models (the endpoint key is sent to each of them)."""
+    return {urlparse(m.base_url).hostname or "" for m in models if m.provider == "openai_compatible"} - {""}
+
+
+def stored_fallbacks(db: Database) -> list[dict[str, str]]:
+    """The backup models saved in Settings, in the order they are tried."""
+    value = _read(db, FALLBACKS_KEY) or {}
+    items = value.get("models") if isinstance(value.get("models"), list) else []
+    return [{"provider": str(i.get("provider")), "model": str(i.get("model") or ""),
+             "base_url": str(i.get("base_url") or "")}
+            for i in items[:MAX_FALLBACKS] if isinstance(i, dict) and i.get("provider") in PROVIDERS]
+
+
+def _as_settings(item: Mapping[str, str], ollama_base_url: str) -> LlmSettings:
+    provider = item["provider"]
+    model = item.get("model") or DEFAULT_MODELS[provider]  # type: ignore[index]
+    return LlmSettings(provider, model, ollama_base_url, item.get("base_url") or "")  # type: ignore[arg-type]
+
+
+def load_fallbacks(db: Database) -> tuple[LlmSettings, ...]:
+    """Backups that may be used with the chosen model now: none in the cloud while the chosen model is local."""
+    preferred = load_llm_settings(db)
+    backups = tuple(_as_settings(i, preferred.ollama_base_url) for i in stored_fallbacks(db))
+    return tuple(b for b in backups if b.is_local) if preferred.is_local else backups
+
+
+def validated_fallbacks(primary: LlmSettings, items: list[Mapping[str, str]]) -> list[dict[str, str]]:
+    """The backup list from the Settings form, checked against the chosen model before it is saved."""
+    if len(items) > MAX_FALLBACKS:
+        raise ValueError(f"Choose at most {MAX_FALLBACKS} backup models.")
+    cleaned = [validated_llm(str(i.get("provider", "")), str(i.get("model", "")), str(i.get("base_url", "")))
+               for i in items]
+    backups = [_as_settings(c, primary.ollama_base_url) for c in cleaned]
+    seen = {_identity(primary)}
+    for backup in backups:
+        if _identity(backup) in seen:
+            raise ValueError(f"{backup.label} ({backup.model}) is listed twice. Each backup must be a different model.")
+        seen.add(_identity(backup))
+    if primary.is_local and any(not b.is_local for b in backups):
+        raise ValueError(LOCAL_ONLY)
+    if len(endpoint_hosts(primary, *backups)) > 1:
+        raise ValueError(ONE_ENDPOINT)
+    return cleaned
+
+
+def save_fallbacks(db: Database, items: list[dict[str, str]]) -> None:
+    _write(db, FALLBACKS_KEY, {"models": items})
+
+
 def model_drive(db: Database) -> dict[str, Any] | None:
     return _read(db, "ollama.drive")
 
@@ -171,11 +233,19 @@ def active_model(db: Database, *, start: bool = False) -> tuple[LlmSettings, str
 
 
 def active_model_status(db: Database, read_secret) -> dict[str, Any]:
+    """The chosen model's status, plus each backup's. Planning can run when any of them is ready, so `configured`
+    is true then, and `problem` still says what is wrong with the chosen model."""
+    backups = [{**b.status(read_secret), "base_url": b.base_url} for b in load_fallbacks(db)]
+    ready_backup = any(b["configured"] for b in backups)
     try:
         model, notice = active_model(db)
     except LlmUnavailable as exc:
-        return {**load_llm_settings(db).status(read_secret), "configured": False, "problem": str(exc)}
-    return {**model.status(read_secret), "drive_notice": notice}
+        status = {**load_llm_settings(db).status(read_secret), "configured": False, "problem": str(exc)}
+    else:
+        status = {**model.status(read_secret), "drive_notice": notice}
+    return {**status, "configured": bool(status["configured"]) or ready_backup, "primary_ready":
+            bool(status["configured"]), "fallbacks": backups, "fallbacks_skipped": len(stored_fallbacks(db))
+            - len(backups)}
 
 
 def save_llm(db: Database, value: Mapping[str, str], folder: str | None = None) -> None:

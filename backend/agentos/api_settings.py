@@ -16,12 +16,14 @@ from pydantic import BaseModel, Field
 from agentos.api import RUN_ID_PATTERN, Acting, ApiError, Services, _connections, ok
 from agentos.governance import Role
 from agentos.orchestration.resources import BudgetSettings
-from agentos.llm.providers import DEFAULT_MODELS, KEY_NAMES, LABELS, PROVIDERS
+from agentos.llm.providers import DEFAULT_MODELS, KEY_NAMES, LABELS, PROVIDERS, LlmSettings
 from agentos.privacy import delete_profile
 from agentos.profiles import Profile
 from agentos.services import AppServices
-from agentos.settings_store import (MAX_EXPIRY_MINUTES, MIN_EXPIRY_MINUTES, forget_llm, load_llm_settings, save_llm,
-                                    save_policy, stored_llm, validated_llm, validated_policy)
+from agentos.settings_store import (MAX_EXPIRY_MINUTES, MAX_FALLBACKS, MIN_EXPIRY_MINUTES, ONE_ENDPOINT,
+                                    endpoint_hosts, forget_llm, load_llm_settings, save_fallbacks, save_llm,
+                                    save_policy, stored_fallbacks, stored_llm, validated_fallbacks, validated_llm,
+                                    validated_policy)
 from agentos.settings_store import current_policy_version, policy_history, policy_version
 from agentos.settings_store import load_budgets, save_budgets, validated_budgets
 from agentos.tools.base import ToolError
@@ -112,6 +114,7 @@ def settings_data(services: AppServices, acting: Profile) -> dict[str, Any]:
         "can_edit": acting.role.can_manage,
         "llm": {**services.llm_status(), "base_url": load_llm_settings(services.db).base_url,
                 "saved": stored_llm(services.db), "providers": providers,
+                "saved_fallbacks": stored_fallbacks(services.db), "max_fallbacks": MAX_FALLBACKS,
                 "models_folder": (model_drive(services.db) or {}).get("path", "")},
         "keys": [{"name": name, "purpose": purpose, "source": _key_source(services, name)}
                  for name, purpose in MANAGED_KEYS.items()],
@@ -141,12 +144,22 @@ def get_settings(services: Services, acting: Acting) -> JSONResponse:
     return ok(settings_data(services, acting))
 
 
+def _known_endpoint_hosts(services: AppServices) -> set[str]:
+    """Endpoint hosts the key is already sent to: the chosen model's and any saved backup's."""
+    hosts = {urlparse(load_llm_settings(services.db).base_url).hostname or ""}
+    hosts |= {urlparse(b["base_url"]).hostname or "" for b in stored_fallbacks(services.db)
+              if b["provider"] == "openai_compatible"}
+    return hosts - {""}
+
+
 def _guard_endpoint_key(services: AppServices, new_url: str) -> str | None:
     """The endpoint key belongs to the endpoint it was issued for, so it is never sent to a new host: a saved key is
-    removed (the Admin pastes the new endpoint's key under Keys), and a key from backend/.env blocks the change."""
+    removed (the Admin pastes the new endpoint's key under Keys), and a key from backend/.env blocks the change. This
+    holds whether the new endpoint is the chosen model's or a backup's."""
     new_host = urlparse(new_url).hostname
-    old_host = urlparse(load_llm_settings(services.db).base_url).hostname
-    if not new_host or new_host == old_host:
+    known = _known_endpoint_hosts(services)
+    old_host = ", ".join(sorted(known))
+    if not new_host or new_host in known:
         return None
     source = _key_source(services, ENDPOINT_KEY)
     if source == "env":
@@ -171,13 +184,48 @@ def set_llm(body: LlmBody, services: Services, acting: Acting) -> JSONResponse:
         value = validated_llm(body.provider, body.model, body.base_url)
     except ValueError as exc:
         raise ApiError(422, "validation", str(exc)) from exc
+    provider = value["provider"]
+    chosen = LlmSettings(provider, value["model"] or DEFAULT_MODELS[provider],  # type: ignore[arg-type,index]
+                         load_llm_settings(services.db).ollama_base_url, value["base_url"])
+    backups = [LlmSettings(b["provider"], b["model"] or DEFAULT_MODELS[b["provider"]],  # type: ignore[arg-type]
+                           chosen.ollama_base_url, b["base_url"]) for b in stored_fallbacks(services.db)]
+    if len(endpoint_hosts(chosen, *backups)) > 1:
+        raise ApiError(422, "validation", ONE_ENDPOINT.replace("for this backup", "for the backup first"))
     note = _guard_endpoint_key(services, value["base_url"])
+    if chosen.is_local and any(not b.is_local for b in backups):
+        note = " ".join(filter(None, [note, "Your cloud backup models are not used while a model on this computer is "
+                                            "chosen, so goals stay on this device."]))
     try:
         save_llm(services.db, value, body.models_folder)
     except ValueError as exc:
         raise ApiError(422, "validation", str(exc)) from exc
     return _changed(services, acting, "settings.llm_changed", note, provider=value["provider"], model=value["model"],
                     endpoint_host=urlparse(value["base_url"]).hostname or "")
+
+
+class FallbackModel(BaseModel):
+    provider: str = Field(max_length=40)
+    model: str = Field(default="", max_length=200)
+    base_url: str = Field(default="", max_length=500)
+
+
+class FallbacksBody(BaseModel):
+    models: list[FallbackModel] = Field(default_factory=list, max_length=MAX_FALLBACKS)
+
+
+@settings_router.post("/settings/llm/fallbacks")
+def set_fallbacks(body: FallbacksBody, services: Services, acting: Acting) -> JSONResponse:
+    """The backup models tried in order when the chosen one cannot answer. Admins only."""
+    _admin(acting)
+    try:
+        items = validated_fallbacks(load_llm_settings(services.db), [m.model_dump() for m in body.models])
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
+    notes = [_guard_endpoint_key(services, i["base_url"]) for i in items if i["provider"] == "openai_compatible"]
+    save_fallbacks(services.db, items)
+    return _changed(services, acting, "settings.llm_fallbacks_changed", " ".join(filter(None, notes)) or None,
+                    models=[{"provider": i["provider"], "model": i["model"],
+                             "endpoint_host": urlparse(i["base_url"]).hostname or ""} for i in items])
 
 
 @settings_router.post("/settings/llm/reset")

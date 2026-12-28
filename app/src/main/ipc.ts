@@ -45,7 +45,7 @@ const ROUTES: ReadonlyArray<readonly [HttpMethod, RegExp]> = [
   ['POST', new RegExp(`^/api/memory/${HEX_ID}$`)],
   ['DELETE', new RegExp(`^/api/memory/${HEX_ID}$`)],
   ['GET', /^\/api\/settings$/],
-  ['POST', /^\/api\/settings\/(llm|llm\/reset|file-scope|policy|resources)$/],
+  ['POST', /^\/api\/settings\/(llm|llm\/reset|llm\/fallbacks|file-scope|policy|resources)$/],
   ['POST', /^\/api\/settings\/keys\/[A-Z][A-Z0-9_]{2,40}$/],
   ['DELETE', /^\/api\/settings\/keys\/[A-Z][A-Z0-9_]{2,40}$/],
   ['POST', new RegExp(`^/api/profiles/${HEX_ID}/role$`)],

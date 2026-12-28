@@ -469,6 +469,9 @@ export interface SettingsData {
     base_url: string
     saved: { provider: string; model: string; base_url: string } | null
     providers: ProviderOption[]
+    /** Backup models saved in Settings, in the order they are tried. */
+    saved_fallbacks: BackupModel[]
+    max_fallbacks: number
   }
   keys: KeyStatus[]
   file_scope: { mode: FileScopeMode; folders: string[] }
@@ -507,6 +510,22 @@ export interface LlmStatus {
   key_name: string | null
   is_cloud: boolean
   privacy_note: string | null
+  /** False when the chosen model cannot be used but a backup can (then `configured` is still true). */
+  primary_ready?: boolean
+  /** Backup models tried in order when the chosen one cannot answer, with their own status. */
+  fallbacks?: BackupModelStatus[]
+  /** Saved cloud backups left out because the chosen model runs on this computer. */
+  fallbacks_skipped?: number
+}
+
+export interface BackupModelStatus extends Omit<LlmStatus, 'fallbacks' | 'fallbacks_skipped' | 'primary_ready'> {
+  base_url: string
+}
+
+export interface BackupModel {
+  provider: string
+  model: string
+  base_url: string
 }
 
 /** The only API the renderer can reach (exposed by the preload script as window.agentos). */

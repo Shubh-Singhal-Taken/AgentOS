@@ -19,11 +19,13 @@ from urllib.parse import urlparse
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from agentos.orchestration.goal import GoalInterpreter, InterpreterFactory
-from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanGenerator
-from agentos.orchestration.replanning import Replanner, ReplannerFactory
+from agentos.llm.failover import SwitchHook, model_label, run_with_failover
+from agentos.orchestration.goal import GoalInterpretation, GoalInterpreter, InterpretationRequest, InterpreterFactory
+from agentos.orchestration.plan import PlanDraft
+from agentos.orchestration.planner import GeneratorFactory, LlmUnavailable, PlanGenerator, PlanRequest
+from agentos.orchestration.replanning import Replanner, ReplannerFactory, ReplanRequest
 from agentos.orchestration.resources import UsageRecorder
-from agentos.orchestration.reasoning import Reasoner, ReasonerFactory
+from agentos.orchestration.reasoning import Reasoner, ReasonerFactory, ReasoningRequest
 
 Provider = Literal["gemini", "groq", "ollama", "openai_compatible"]
 PROVIDERS: tuple[Provider, ...] = ("gemini", "groq", "ollama", "openai_compatible")
@@ -164,56 +166,134 @@ def build_chat_model(settings: LlmSettings, read_secret: SecretReader) -> tuple[
     return ChatOllama(model=settings.model, base_url=settings.ollama_base_url, temperature=0), ()
 
 
+ChainReader = Callable[[], tuple["LlmSettings", ...]]
+
+
+def _no_backups() -> tuple[LlmSettings, ...]:
+    return ()
+
+
+def model_chain(read_settings: Callable[[], LlmSettings], read_fallbacks: ChainReader = _no_backups
+                ) -> tuple[tuple[LlmSettings, ...], str | None]:
+    """The models to try in order (the chosen one, then the backups) and why the chosen one is missing, if it is.
+    While the chosen model runs on this computer, cloud backups are dropped: goals never leave the device on their own
+    because a local model failed."""
+    try:
+        primary: LlmSettings | None = read_settings()
+        problem = None
+    except LlmUnavailable as exc:
+        primary, problem = None, str(exc)
+    backups = read_fallbacks()
+    if primary is not None and primary.is_local:
+        backups = tuple(b for b in backups if b.is_local)
+    chain = tuple(dict.fromkeys(((primary,) if primary is not None else ()) + tuple(backups)))
+    return chain, problem
+
+
+class _Failover:
+    """A component (planner, interpreter, reasoner or replanner) backed by every model in the chain, built only when
+    it is needed and asked in order until one answers."""
+
+    def __init__(self, component: str, read_settings: Callable[[], LlmSettings], read_fallbacks: ChainReader,
+                 build: Callable[[LlmSettings], Any], on_switch: SwitchHook | None, *,
+                 chain: tuple[tuple[LlmSettings, ...], str | None] | None = None) -> None:
+        self._component, self._build, self._on_switch = component, build, on_switch
+        self._chain, self._problem = chain or model_chain(read_settings, read_fallbacks)
+        self._built: dict[LlmSettings, Any] = {}
+
+    def _get(self, settings: LlmSettings) -> Any:
+        if settings not in self._built:
+            self._built[settings] = self._build(settings)
+        return self._built[settings]
+
+    def _ask(self, call: Callable[[Any], Any]) -> Any:
+        return run_with_failover(self._chain, self._component, self._get, call, on_switch=self._on_switch,
+                                 first_problem=self._problem)
+
+
+def _component(wrapper: type[_Failover], component: str, read_settings: Callable[[], LlmSettings],
+               read_fallbacks: ChainReader, build: Callable[[LlmSettings], Any], on_switch: SwitchHook | None) -> Any:
+    """The component for one request. With no backups it is the chosen model's own component, exactly as before
+    failover existed (and a missing model or key is reported right away); with backups it tries each in order."""
+    chain, problem = model_chain(read_settings, read_fallbacks)
+    if problem is not None and not chain:
+        raise LlmUnavailable(problem)
+    if problem is None and len(chain) == 1:
+        return build(chain[0])
+    return wrapper(component, read_settings, read_fallbacks, build, on_switch, chain=(chain, problem))
+
+
+class FailoverPlanner(_Failover):
+    def generate(self, request: PlanRequest) -> PlanDraft:
+        return self._ask(lambda planner: planner.generate(request))
+
+
+class FailoverInterpreter(_Failover):
+    def interpret(self, request: InterpretationRequest) -> GoalInterpretation:
+        return self._ask(lambda interpreter: interpreter.interpret(request))
+
+
+class FailoverReasoner(_Failover):
+    def run(self, request: ReasoningRequest) -> str:
+        return self._ask(lambda reasoner: reasoner.run(request))
+
+
+class FailoverReplanner(_Failover):
+    def replan(self, request: ReplanRequest) -> PlanDraft:
+        return self._ask(lambda replanner: replanner.replan(request))
+
+
 def reasoner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
-                  usage: UsageRecorder | None = None) -> ReasonerFactory:
-    """The model that writes reasoning steps (agendas, summaries). Same provider and key as planning."""
+                     usage: UsageRecorder | None = None, *, read_fallbacks: ChainReader = _no_backups,
+                     on_switch: SwitchHook | None = None) -> ReasonerFactory:
+    """The model that writes reasoning steps (agendas, summaries). Same models, keys and backups as planning."""
     from agentos.llm.reasoner import LangChainReasoner
 
-    def make() -> Reasoner:
-        settings = read_settings()
+    def build(settings: LlmSettings) -> Reasoner:
         model, mask = build_chat_model(settings, read_secret)
-        return LangChainReasoner(model, f"{settings.label} ({settings.model})", mask, usage=usage)
+        return LangChainReasoner(model, model_label(settings), mask, usage=usage)
 
-    return make
+    return lambda: _component(FailoverReasoner, "reasoner", read_settings, read_fallbacks, build, on_switch)
 
 
 def interpreter_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
-                  usage: UsageRecorder | None = None) -> InterpreterFactory:
-    """The production source-grounded goal interpreter, using the same provider settings as planning."""
+                        usage: UsageRecorder | None = None, *, read_fallbacks: ChainReader = _no_backups,
+                        on_switch: SwitchHook | None = None) -> InterpreterFactory:
+    """The production source-grounded goal interpreter, using the same models and backups as planning."""
     from agentos.llm.interpreter import LangChainGoalInterpreter
 
-    def make() -> GoalInterpreter:
-        settings = read_settings()
+    def build(settings: LlmSettings) -> GoalInterpreter:
         model, mask = build_chat_model(settings, read_secret)
-        return LangChainGoalInterpreter(model, f"{settings.label} ({settings.model})", mask,
+        return LangChainGoalInterpreter(model, model_label(settings), mask,
                                         structured_method=settings.structured_method, usage=usage)
 
-    return make
+    return lambda: _component(FailoverInterpreter, "interpreter", read_settings, read_fallbacks, build, on_switch)
 
 
 def replanner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
-                  usage: UsageRecorder | None = None) -> ReplannerFactory:
-    """The bounded recovery planner, using the same selected provider and structured-output settings."""
+                      usage: UsageRecorder | None = None, *, read_fallbacks: ChainReader = _no_backups,
+                      on_switch: SwitchHook | None = None) -> ReplannerFactory:
+    """The bounded recovery planner, using the same models, backups and structured-output settings."""
     from agentos.llm.replanner import LangChainReplanner
 
-    def make() -> Replanner:
-        settings = read_settings()
+    def build(settings: LlmSettings) -> Replanner:
         model, mask = build_chat_model(settings, read_secret)
-        return LangChainReplanner(model, f"{settings.label} ({settings.model})", mask,
+        return LangChainReplanner(model, model_label(settings), mask,
                                   structured_method=settings.structured_method, usage=usage)
 
-    return make
+    return lambda: _component(FailoverReplanner, "replanner", read_settings, read_fallbacks, build, on_switch)
 
 
 def planner_factory(read_settings: Callable[[], LlmSettings], read_secret: SecretReader,
-                  usage: UsageRecorder | None = None) -> GeneratorFactory:
-    """Settings and keys are read on every planning request, so a newly added key works without a restart."""
+                    usage: UsageRecorder | None = None, *, read_fallbacks: ChainReader = _no_backups,
+                    on_switch: SwitchHook | None = None) -> GeneratorFactory:
+    """Settings, keys and backups are read on every planning request, so a newly added key or backup model works
+    without a restart."""
     from agentos.llm.generator import LangChainPlanGenerator
 
-    def make() -> PlanGenerator:
-        settings = read_settings()
+    def build(settings: LlmSettings) -> PlanGenerator:
         model, mask = build_chat_model(settings, read_secret)
-        return LangChainPlanGenerator(model, f"{settings.label} ({settings.model})", mask,
+        return LangChainPlanGenerator(model, model_label(settings), mask,
                                       structured_method=settings.structured_method, usage=usage)
 
-    return make
+    return lambda: _component(FailoverPlanner, "planner", read_settings, read_fallbacks, build, on_switch)

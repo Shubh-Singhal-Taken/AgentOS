@@ -23,7 +23,7 @@ export const notesRec: Recommendation = {
 export function settingsData(canEdit: boolean, version = 3): SettingsData {
   return {
     can_edit: canEdit,
-    llm: { ...llm, models_folder: '', base_url: '', saved: null, providers: [] },
+    llm: { ...llm, models_folder: '', base_url: '', saved: null, providers: [], saved_fallbacks: [], max_fallbacks: 3 },
     keys: [],
     file_scope: { mode: 'selected_folders', folders: [] },
     file_scope_chosen: true,
