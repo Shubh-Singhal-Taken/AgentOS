@@ -40,6 +40,10 @@ LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 REQUEST_TIMEOUT_S = 60
 MAX_RETRIES = 2
+# With a backup model to fall back on, a model gets one quick try: the app waits 30 s for a plan, so a busy provider
+# must not spend it on its own retries. The last model in the chain keeps the full timeout and retries.
+FAILOVER_TIMEOUT_S = 15
+FAILOVER_RETRIES = 0
 CLOUD_PRIVACY_NOTE = ("Goals and tool results are sent to the selected cloud provider. On free tiers the provider may "
                       "use them to improve its products, so use test accounts and synthetic data.")
 LLM_CHECK_HINT = "run `uv run python -m agentos --llm-check` in backend/ to list the models your key can use"
@@ -132,7 +136,8 @@ def _require_key(settings: LlmSettings, read_secret: SecretReader) -> str:
     return key
 
 
-def _openai_compatible(settings: LlmSettings, read_secret: SecretReader) -> tuple[BaseChatModel, tuple[str, ...]]:
+def _openai_compatible(settings: LlmSettings, read_secret: SecretReader, timeout: float,
+                       retries: int) -> tuple[BaseChatModel, tuple[str, ...]]:
     endpoint = settings.endpoint_problem()
     if endpoint:
         raise LlmUnavailable(endpoint)
@@ -142,25 +147,26 @@ def _openai_compatible(settings: LlmSettings, read_secret: SecretReader) -> tupl
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(model=settings.model, api_key=key, base_url=settings.base_url, temperature=0,
-                      timeout=REQUEST_TIMEOUT_S, max_retries=MAX_RETRIES), (key,)
+                      timeout=timeout, max_retries=retries), (key,)
 
 
-def build_chat_model(settings: LlmSettings, read_secret: SecretReader) -> tuple[BaseChatModel, tuple[str, ...]]:
+def build_chat_model(settings: LlmSettings, read_secret: SecretReader, *, timeout: float = REQUEST_TIMEOUT_S,
+                     retries: int = MAX_RETRIES) -> tuple[BaseChatModel, tuple[str, ...]]:
     """Return the chat model and the secrets to mask in error messages."""
     if settings.provider == "openai_compatible":
-        return _openai_compatible(settings, read_secret)
+        return _openai_compatible(settings, read_secret, timeout, retries)
     if settings.provider == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         key = _require_key(settings, read_secret)
         return ChatGoogleGenerativeAI(model=settings.model, api_key=key, temperature=0,
-                                      request_timeout=REQUEST_TIMEOUT_S, retries=MAX_RETRIES), (key,)
+                                      request_timeout=timeout, retries=retries), (key,)
     if settings.provider == "groq":
         from langchain_groq import ChatGroq
 
         key = _require_key(settings, read_secret)
-        return ChatGroq(model=settings.model, api_key=key, temperature=0, timeout=REQUEST_TIMEOUT_S,
-                        max_retries=MAX_RETRIES), (key,)
+        return ChatGroq(model=settings.model, api_key=key, temperature=0, timeout=timeout,
+                        max_retries=retries), (key,)
     from langchain_ollama import ChatOllama
 
     return ChatOllama(model=settings.model, base_url=settings.ollama_base_url, temperature=0), ()
@@ -190,12 +196,17 @@ def model_chain(read_settings: Callable[[], LlmSettings], read_fallbacks: ChainR
     return chain, problem
 
 
+def _patience(quick: bool) -> dict[str, Any]:
+    """How long one model may take: a quick single try when another model can answer instead, else the full wait."""
+    return {"timeout": FAILOVER_TIMEOUT_S, "retries": FAILOVER_RETRIES} if quick else {}
+
+
 class _Failover:
     """A component (planner, interpreter, reasoner or replanner) backed by every model in the chain, built only when
     it is needed and asked in order until one answers."""
 
     def __init__(self, component: str, read_settings: Callable[[], LlmSettings], read_fallbacks: ChainReader,
-                 build: Callable[[LlmSettings], Any], on_switch: SwitchHook | None, *,
+                 build: Callable[[LlmSettings, bool], Any], on_switch: SwitchHook | None, *,
                  chain: tuple[tuple[LlmSettings, ...], str | None] | None = None) -> None:
         self._component, self._build, self._on_switch = component, build, on_switch
         self._chain, self._problem = chain or model_chain(read_settings, read_fallbacks)
@@ -203,7 +214,7 @@ class _Failover:
 
     def _get(self, settings: LlmSettings) -> Any:
         if settings not in self._built:
-            self._built[settings] = self._build(settings)
+            self._built[settings] = self._build(settings, settings != self._chain[-1])  # quick unless last
         return self._built[settings]
 
     def _ask(self, call: Callable[[Any], Any]) -> Any:
@@ -212,14 +223,15 @@ class _Failover:
 
 
 def _component(wrapper: type[_Failover], component: str, read_settings: Callable[[], LlmSettings],
-               read_fallbacks: ChainReader, build: Callable[[LlmSettings], Any], on_switch: SwitchHook | None) -> Any:
+               read_fallbacks: ChainReader, build: Callable[[LlmSettings, bool], Any],
+               on_switch: SwitchHook | None) -> Any:
     """The component for one request. With no backups it is the chosen model's own component, exactly as before
     failover existed (and a missing model or key is reported right away); with backups it tries each in order."""
     chain, problem = model_chain(read_settings, read_fallbacks)
     if problem is not None and not chain:
         raise LlmUnavailable(problem)
     if problem is None and len(chain) == 1:
-        return build(chain[0])
+        return build(chain[0], False)
     return wrapper(component, read_settings, read_fallbacks, build, on_switch, chain=(chain, problem))
 
 
@@ -249,8 +261,8 @@ def reasoner_factory(read_settings: Callable[[], LlmSettings], read_secret: Secr
     """The model that writes reasoning steps (agendas, summaries). Same models, keys and backups as planning."""
     from agentos.llm.reasoner import LangChainReasoner
 
-    def build(settings: LlmSettings) -> Reasoner:
-        model, mask = build_chat_model(settings, read_secret)
+    def build(settings: LlmSettings, quick: bool = False) -> Reasoner:
+        model, mask = build_chat_model(settings, read_secret, **_patience(quick))
         return LangChainReasoner(model, model_label(settings), mask, usage=usage)
 
     return lambda: _component(FailoverReasoner, "reasoner", read_settings, read_fallbacks, build, on_switch)
@@ -262,8 +274,8 @@ def interpreter_factory(read_settings: Callable[[], LlmSettings], read_secret: S
     """The production source-grounded goal interpreter, using the same models and backups as planning."""
     from agentos.llm.interpreter import LangChainGoalInterpreter
 
-    def build(settings: LlmSettings) -> GoalInterpreter:
-        model, mask = build_chat_model(settings, read_secret)
+    def build(settings: LlmSettings, quick: bool = False) -> GoalInterpreter:
+        model, mask = build_chat_model(settings, read_secret, **_patience(quick))
         return LangChainGoalInterpreter(model, model_label(settings), mask,
                                         structured_method=settings.structured_method, usage=usage)
 
@@ -276,8 +288,8 @@ def replanner_factory(read_settings: Callable[[], LlmSettings], read_secret: Sec
     """The bounded recovery planner, using the same models, backups and structured-output settings."""
     from agentos.llm.replanner import LangChainReplanner
 
-    def build(settings: LlmSettings) -> Replanner:
-        model, mask = build_chat_model(settings, read_secret)
+    def build(settings: LlmSettings, quick: bool = False) -> Replanner:
+        model, mask = build_chat_model(settings, read_secret, **_patience(quick))
         return LangChainReplanner(model, model_label(settings), mask,
                                   structured_method=settings.structured_method, usage=usage)
 
@@ -291,8 +303,8 @@ def planner_factory(read_settings: Callable[[], LlmSettings], read_secret: Secre
     without a restart."""
     from agentos.llm.generator import LangChainPlanGenerator
 
-    def build(settings: LlmSettings) -> PlanGenerator:
-        model, mask = build_chat_model(settings, read_secret)
+    def build(settings: LlmSettings, quick: bool = False) -> PlanGenerator:
+        model, mask = build_chat_model(settings, read_secret, **_patience(quick))
         return LangChainPlanGenerator(model, model_label(settings), mask,
                                       structured_method=settings.structured_method, usage=usage)
 

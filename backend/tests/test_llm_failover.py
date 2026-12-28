@@ -141,7 +141,7 @@ def test_the_planner_factory_tries_backups_and_otherwise_behaves_as_before(monke
     import agentos.llm.generator as generator
 
     monkeypatch.setattr(generator, "LangChainPlanGenerator", FakeGenerator)
-    monkeypatch.setattr(providers, "build_chat_model", lambda settings, read_secret: (object(), ()))
+    monkeypatch.setattr(providers, "build_chat_model", lambda settings, read_secret, **patience: (object(), ()))
     monkeypatch.setattr("agentos.llm.failover.COOLDOWNS", Cooldowns(clock=Clock()))
     switches: list[Switch] = []
 
@@ -251,3 +251,25 @@ def test_planning_counts_as_ready_when_only_a_backup_is(app: App) -> None:
     assert status["configured"] is True and status["primary_ready"] is False
     assert "GEMINI_API_KEY" in status["problem"]
     assert [(b["provider"], b["configured"]) for b in status["fallbacks"]] == [("groq", True)]
+
+
+def test_only_the_last_model_waits_long_so_a_busy_provider_cannot_stall_the_app(monkeypatch) -> None:
+    import agentos.llm.generator as generator
+
+    patience: dict[str, dict[str, Any]] = {}
+
+    def build(settings: LlmSettings, read_secret: Any, **kwargs: Any) -> tuple[object, tuple[str, ...]]:
+        patience[settings.provider] = kwargs
+        return object(), ()
+
+    monkeypatch.setattr(generator, "LangChainPlanGenerator", FakeGenerator)
+    monkeypatch.setattr(providers, "build_chat_model", build)
+    monkeypatch.setattr("agentos.llm.failover.COOLDOWNS", Cooldowns(clock=Clock()))
+
+    planner_factory(lambda: GEMINI, lambda name: "k", read_fallbacks=lambda: (GROQ,))().generate(object())
+    assert patience["gemini"] == {"timeout": providers.FAILOVER_TIMEOUT_S, "retries": providers.FAILOVER_RETRIES}
+    assert patience["groq"] == {}  # the last model keeps the full timeout and retries
+
+    patience.clear()
+    planner_factory(lambda: GEMINI, lambda name: "k")()
+    assert patience["gemini"] == {}  # no backups: unchanged

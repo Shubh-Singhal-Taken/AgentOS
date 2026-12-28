@@ -81,11 +81,13 @@ COOLDOWNS = Cooldowns()
 
 
 def run_with_failover(chain: Sequence[LlmSettings], component: str, build: Callable[[LlmSettings], Component],
-                      call: Callable[[Component], Result], *, cooldowns: Cooldowns = COOLDOWNS,
+                      call: Callable[[Component], Result], *, cooldowns: Cooldowns | None = None,
                       on_switch: SwitchHook | None = None, first_problem: str | None = None) -> Result:
     """Ask each model in order until one answers. `build` makes the component for a model (it raises LlmUnavailable
     when, say, the key is missing) and `call` asks it. `first_problem` is why the preferred model could not even be
-    chosen (an unplugged model drive), reported if nothing else answers either."""
+    chosen (an unplugged model drive), reported if nothing else answers either. Cooldowns default to the shared set,
+    looked up at call time."""
+    cooldowns = cooldowns if cooldowns is not None else COOLDOWNS
     if not chain:
         raise LlmUnavailable(first_problem or NOTHING_SET_UP)
     order = [s for s in chain if not cooldowns.cooling(s)] + [s for s in chain if cooldowns.cooling(s)]

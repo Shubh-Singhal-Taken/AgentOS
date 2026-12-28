@@ -1,4 +1,5 @@
-"""`python -m agentos --llm-check`: checks the configured AI model end to end and prints what it finds.
+"""`python -m agentos --llm-check`: checks the AI model chosen in Settings (or backend/.env) and each backup model
+end to end, and prints what it finds.
 
 For an OpenAI-compatible endpoint (such as TokenRouter) it first lists the model IDs the key can use, so the right
 AGENTOS_LLM_MODEL can be chosen. Then it sends one tiny prompt and one structured-output request, because planning
@@ -81,8 +82,27 @@ def _probe(settings: LlmSettings) -> int:
 
 
 def run() -> int:
+    """Check the model chosen in Settings (backend/.env when nothing is saved there), then each backup model in the
+    order AgentOS tries them. Passes when at least one can plan; every model's result is printed."""
+    from agentos.db import Database
+    from agentos.settings_store import load_fallbacks, load_llm_settings
+
     load_dev_env()
-    settings = LlmSettings.from_env()
+    db = Database.open_default()
+    chain = (load_llm_settings(db), *load_fallbacks(db))
+    out = sys.stdout.write
+    results = []
+    for index, settings in enumerate(chain):
+        if len(chain) > 1:
+            out(f"== {'Chosen model' if index == 0 else f'Backup {index}'} ==\n")
+        results.append(_check(settings))
+    ready = sum(result == 0 for result in results)
+    if len(chain) > 1:
+        out(f"{ready} of {len(chain)} models can plan.\n")
+    return 0 if ready else 1
+
+
+def _check(settings: LlmSettings) -> int:
     out = sys.stdout.write
     out(f"Provider: {settings.provider} ({settings.label})\nModel:    {settings.model or '(not set)'}\n")
     key_name = KEY_NAMES.get(settings.provider)
