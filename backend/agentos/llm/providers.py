@@ -1,8 +1,8 @@
-"""LLM provider selection. One interface for Gemini, Groq, Ollama (local) and any OpenAI-compatible endpoint (for
-example TokenRouter).
+"""LLM provider selection. One interface for Gemini, Groq, NVIDIA (build.nvidia.com), Ollama (local) and any
+OpenAI-compatible endpoint (for example TokenRouter).
 
 Settings come from environment variables for now (Settings screen on Day 4):
-  AGENTOS_LLM_PROVIDER   = gemini | groq | ollama | openai_compatible     (default gemini)
+  AGENTOS_LLM_PROVIDER   = gemini | groq | nvidia | ollama | openai_compatible     (default gemini)
   AGENTOS_LLM_MODEL      = model name (default per provider; required for openai_compatible)
   AGENTOS_LLM_BASE_URL   = https://.../v1     (openai_compatible only; https, or http to this computer)
   AGENTOS_LLM_API_KEY    = key for that endpoint (Windows Credential Manager or backend/.env)
@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -27,14 +28,18 @@ from agentos.orchestration.replanning import Replanner, ReplannerFactory, Replan
 from agentos.orchestration.resources import UsageRecorder
 from agentos.orchestration.reasoning import Reasoner, ReasonerFactory, ReasoningRequest
 
-Provider = Literal["gemini", "groq", "ollama", "openai_compatible"]
-PROVIDERS: tuple[Provider, ...] = ("gemini", "groq", "ollama", "openai_compatible")
-DEFAULT_MODELS: dict[Provider, str] = {"gemini": "gemini-3.8-flash", "groq": "openai/gpt-oss-20b", "ollama": "qwen3:4b",
+Provider = Literal["gemini", "groq", "nvidia", "ollama", "openai_compatible"]
+PROVIDERS: tuple[Provider, ...] = ("gemini", "groq", "nvidia", "ollama", "openai_compatible")
+DEFAULT_MODELS: dict[Provider, str] = {"gemini": "gemini-3.8-flash", "groq": "openai/gpt-oss-20b",
+                                       "nvidia": "nvidia/nemotron-3-ultra-550b-a55b", "ollama": "qwen3:4b",
                                        "openai_compatible": ""}
-KEY_NAMES: dict[Provider, str] = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY",
+KEY_NAMES: dict[Provider, str] = {"gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY", "nvidia": "NVIDIA_API_KEY",
                                   "openai_compatible": "AGENTOS_LLM_API_KEY"}
-LABELS: dict[Provider, str] = {"gemini": "Gemini", "groq": "Groq", "ollama": "Local model (Ollama)",
-                               "openai_compatible": "OpenAI-compatible endpoint"}
+LABELS: dict[Provider, str] = {"gemini": "Gemini", "groq": "Groq", "nvidia": "NVIDIA",
+                               "ollama": "Local model (Ollama)", "openai_compatible": "OpenAI-compatible endpoint"}
+# NVIDIA's hosted models (build.nvidia.com) speak the OpenAI API at one fixed address, with their own key.
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+TOOL_CALLING_PROVIDERS = frozenset({"nvidia", "openai_compatible"})
 STRUCTURED_METHODS = ("function_calling", "json_schema", "json_mode")
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -81,7 +86,7 @@ class LlmSettings:
         not always strict JSON schemas, so they use function calling unless overridden."""
         if self.structured_override in STRUCTURED_METHODS:
             return self.structured_override
-        return "function_calling" if self.provider == "openai_compatible" else None
+        return "function_calling" if self.provider in TOOL_CALLING_PROVIDERS else None
 
     @property
     def is_local(self) -> bool:
@@ -150,11 +155,44 @@ def _openai_compatible(settings: LlmSettings, read_secret: SecretReader, timeout
                       timeout=timeout, max_retries=retries), (key,)
 
 
+TOOL_VALIDATION = "tool call validation failed"
+
+
+def is_tool_validation_error(exc: BaseException) -> bool:
+    """Groq refused the answer because the model called a tool that was not offered (gpt-oss models sometimes call a
+    made-up tool named "json" instead of the plan tool). The model is fine; asking again usually works."""
+    return TOOL_VALIDATION in str(exc).lower()
+
+
+@lru_cache(maxsize=1)
+def _groq_chat_model() -> type[BaseChatModel]:
+    """ChatGroq that asks once more when Groq rejects a made-up tool call, so one bad pick does not fail a plan or
+    move to a backup model. Any other error is raised as before."""
+    from langchain_groq import ChatGroq
+
+    class RetryingChatGroq(ChatGroq):
+        def _generate(self, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return super()._generate(*args, **kwargs)
+            except Exception as exc:
+                if not is_tool_validation_error(exc):
+                    raise
+                return super()._generate(*args, **kwargs)
+
+    return RetryingChatGroq
+
+
 def build_chat_model(settings: LlmSettings, read_secret: SecretReader, *, timeout: float = REQUEST_TIMEOUT_S,
                      retries: int = MAX_RETRIES) -> tuple[BaseChatModel, tuple[str, ...]]:
     """Return the chat model and the secrets to mask in error messages."""
     if settings.provider == "openai_compatible":
         return _openai_compatible(settings, read_secret, timeout, retries)
+    if settings.provider == "nvidia":
+        from langchain_openai import ChatOpenAI
+
+        key = _require_key(settings, read_secret)
+        return ChatOpenAI(model=settings.model, api_key=key, base_url=NVIDIA_BASE_URL, temperature=0,
+                          timeout=timeout, max_retries=retries), (key,)
     if settings.provider == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -162,11 +200,9 @@ def build_chat_model(settings: LlmSettings, read_secret: SecretReader, *, timeou
         return ChatGoogleGenerativeAI(model=settings.model, api_key=key, temperature=0,
                                       request_timeout=timeout, retries=retries), (key,)
     if settings.provider == "groq":
-        from langchain_groq import ChatGroq
-
         key = _require_key(settings, read_secret)
-        return ChatGroq(model=settings.model, api_key=key, temperature=0, timeout=timeout,
-                        max_retries=retries), (key,)
+        return _groq_chat_model()(model=settings.model, api_key=key, temperature=0, timeout=timeout,
+                                  max_retries=retries), (key,)
     from langchain_ollama import ChatOllama
 
     return ChatOllama(model=settings.model, base_url=settings.ollama_base_url, temperature=0), ()

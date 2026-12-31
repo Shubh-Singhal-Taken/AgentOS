@@ -36,6 +36,7 @@ MANAGED_KEYS: dict[str, str] = {
     "AGENTOS_LLM_API_KEY": "AI model: OpenAI-compatible endpoint (for example TokenRouter)",
     "GEMINI_API_KEY": "AI model: Gemini",
     "GROQ_API_KEY": "AI model: Groq",
+    "NVIDIA_API_KEY": "AI model: NVIDIA (build.nvidia.com)",
     "TAVILY_API_KEY": "Web research (Tavily)",
     "GITHUB_CLIENT_ID": "GitHub: client ID of your OAuth App with Device Flow enabled (not secret)",
 }

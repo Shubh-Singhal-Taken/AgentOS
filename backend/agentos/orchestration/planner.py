@@ -23,6 +23,7 @@ from agentos.orchestration.goal import (GoalInterpretation, InterpretationInvali
 from agentos.orchestration.plan import PlanDraft, PlanValidation, validate_plan
 from agentos.orchestration.replanning import ReplanView
 from agentos.orchestration.resources import BudgetSettings, ResourceLedger, ResourceLimit, ResourceView
+from agentos.orchestration.small_talk import small_talk_reply
 from agentos.orchestration.states import RunStatus, check_transition
 from agentos.privacy import SUMMARY_CHARS, excerpt, text_fields
 from agentos.profiles import Profile
@@ -306,6 +307,8 @@ class PlanningService:
         if move_to_planning:
             self.move(run_id, RunStatus.PLANNING, _actor(profile))
         run = self._require(run_id)
+        if not run.clarifications and (reply := small_talk_reply(run.goal_text)) is not None:
+            return self._reply_without_model(run_id, reply)
         try:
             interpretation = self._interpret(run)
             self.resources.check(run_id)
@@ -434,6 +437,14 @@ class PlanningService:
             self.audit.append("plan.invalid_draft", actor=SUPERVISOR, run_id=run.run_id,
                               payload={"attempt": attempt, "errors": list(errors)})
         return None, errors
+
+    def _reply_without_model(self, run_id: str, reply: str) -> RunView:
+        """Answer small talk ("Hi", "thanks") with a fixed question and no model call; the reply is the task."""
+        self.db.execute("UPDATE runs SET pending_question = ?, summary = ?, updated_at = ? WHERE run_id = ?",
+                        (reply, "Waiting for a task", utc_now(), run_id))
+        self.audit.append("clarification.requested", actor=SUPERVISOR, run_id=run_id, payload={"source": "small_talk"})
+        self.move(run_id, RunStatus.CLARIFYING, SUPERVISOR)
+        return self._require(run_id)
 
     def _ask(self, run_id: str, result: PlanValidation) -> RunView:
         self.db.execute("UPDATE runs SET pending_question = ?, summary = ?, updated_at = ? WHERE run_id = ?",

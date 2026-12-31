@@ -23,6 +23,23 @@ def compatible(monkeypatch: pytest.MonkeyPatch, base_url: str = TOKENROUTER, mod
                     AGENTOS_LLM_MODEL=model)
 
 
+def test_nvidia_uses_its_own_key_and_fixed_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    nvidia = settings(monkeypatch, AGENTOS_LLM_PROVIDER="nvidia")
+    model, mask = build_chat_model(nvidia, lambda name: FAKE_KEY if name == "NVIDIA_API_KEY" else None)
+
+    assert model.openai_api_base == "https://integrate.api.nvidia.com/v1"
+    assert model.model_name == nvidia.model and nvidia.model
+    assert mask == (FAKE_KEY,)
+    assert nvidia.label == "NVIDIA" and nvidia.structured_method == "function_calling" and not nvidia.is_local
+
+
+def test_nvidia_without_its_key_is_reported_plainly(monkeypatch: pytest.MonkeyPatch) -> None:
+    status = settings(monkeypatch, AGENTOS_LLM_PROVIDER="nvidia").status(
+        lambda name: FAKE_KEY if name == "AGENTOS_LLM_API_KEY" else None)
+
+    assert status["configured"] is False and "NVIDIA_API_KEY" in status["problem"]
+
+
 def test_openai_compatible_endpoint_is_configured_with_key_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
     status = compatible(monkeypatch).status(lambda name: FAKE_KEY if name == "AGENTOS_LLM_API_KEY" else None)
 

@@ -273,3 +273,38 @@ def test_only_the_last_model_waits_long_so_a_busy_provider_cannot_stall_the_app(
     patience.clear()
     planner_factory(lambda: GEMINI, lambda name: "k")()
     assert patience["gemini"] == {}  # no backups: unchanged
+
+
+def test_groq_is_asked_once_more_when_it_rejects_a_made_up_tool_call(monkeypatch) -> None:
+    from langchain_groq import ChatGroq
+
+    calls: list[int] = []
+
+    def flaky(self: Any, *args: Any, **kwargs: Any) -> str:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("Error code: 400 - Tool call validation failed: attempted to call tool 'json' which was "
+                               "not in request.tools")
+        return "answer"
+
+    monkeypatch.setattr(ChatGroq, "_generate", flaky)
+    model, _ = providers.build_chat_model(GROQ, lambda name: "gsk-synthetic")
+
+    assert model._generate([]) == "answer" and len(calls) == 2
+
+
+def test_other_groq_errors_are_not_retried_here(monkeypatch) -> None:
+    from langchain_groq import ChatGroq
+
+    calls: list[int] = []
+
+    def down(self: Any, *args: Any, **kwargs: Any) -> str:
+        calls.append(1)
+        raise RuntimeError("Error code: 503 - service unavailable")
+
+    monkeypatch.setattr(ChatGroq, "_generate", down)
+    model, _ = providers.build_chat_model(GROQ, lambda name: "gsk-synthetic")
+
+    with pytest.raises(RuntimeError):
+        model._generate([])
+    assert len(calls) == 1  # outages go straight to the next model instead
