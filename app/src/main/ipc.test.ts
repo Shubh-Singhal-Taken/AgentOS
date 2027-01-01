@@ -41,3 +41,17 @@ describe('thread routes in the allowlist', () => {
     expect(isAllowed(method, path)).toBe(false)
   })
 })
+
+describe('the ordered model list in the allowlist', () => {
+  it('allows saving the list', () => {
+    expect(isAllowed('POST', '/api/settings/llm/models')).toBe(true)
+  })
+
+  it.each([
+    ['GET', '/api/settings/llm/models'],
+    ['POST', '/api/settings/llm/models/1'],
+    ['POST', '/api/settings/llm/models?x=1']
+  ])('refuses %s %s', (method, path) => {
+    expect(isAllowed(method, path)).toBe(false)
+  })
+})

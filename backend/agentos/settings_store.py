@@ -159,10 +159,12 @@ def validated_llm(provider: str, model: str, base_url: str) -> dict[str, str]:
 
 FALLBACKS_KEY = "llm.fallbacks"
 MAX_FALLBACKS = 3
-LOCAL_ONLY = ("While the chosen model runs on this computer, backups must run on it too: AgentOS never sends your "
-              "goals to the cloud on its own. Choose a cloud model as the main one if you want cloud backups.")
+MAX_MODELS = MAX_FALLBACKS + 1
+LOCAL_ONLY = ("A model on this computer is first in the list, so the models after it must run on this computer too: "
+              "AgentOS never sends your goals to the cloud on its own. Put a cloud model first if you want cloud "
+              "models in the list.")
 ONE_ENDPOINT = ("Only one OpenAI-compatible endpoint can be used at a time, because there is one endpoint key "
-                "(AGENTOS_LLM_API_KEY). Use the same endpoint address, or choose Gemini or Groq for this backup.")
+                "(AGENTOS_LLM_API_KEY). Use the same endpoint address, or choose another provider for this model.")
 
 
 def _identity(settings: LlmSettings) -> tuple[str, str, str]:
@@ -206,7 +208,8 @@ def validated_fallbacks(primary: LlmSettings, items: list[Mapping[str, str]]) ->
     seen = {_identity(primary)}
     for backup in backups:
         if _identity(backup) in seen:
-            raise ValueError(f"{backup.label} ({backup.model}) is listed twice. Each backup must be a different model.")
+            raise ValueError(f"{backup.label} ({backup.model}) is listed twice. Each model in the list must be "
+                             "different.")
         seen.add(_identity(backup))
     if primary.is_local and any(not b.is_local for b in backups):
         raise ValueError(LOCAL_ONLY)
@@ -217,6 +220,32 @@ def validated_fallbacks(primary: LlmSettings, items: list[Mapping[str, str]]) ->
 
 def save_fallbacks(db: Database, items: list[dict[str, str]]) -> None:
     _write(db, FALLBACKS_KEY, {"models": items})
+
+
+def validated_models(items: list[Mapping[str, str]], ollama_base_url: str) -> list[dict[str, str]]:
+    """The ordered model list from the Settings form: 1 to MAX_MODELS different models, checked before saving. The
+    models are tried in this order, each when the ones before it cannot answer."""
+    if not items:
+        raise ValueError("Add at least one AI model.")
+    if len(items) > MAX_MODELS:
+        raise ValueError(f"Choose at most {MAX_MODELS} AI models.")
+    first = validated_llm(str(items[0].get("provider", "")), str(items[0].get("model", "")),
+                          str(items[0].get("base_url", "")))
+    return [first, *validated_fallbacks(_as_settings(first, ollama_base_url), list(items[1:]))]
+
+
+def save_models(db: Database, items: list[dict[str, str]], folder: str | None = None) -> None:
+    """Save the ordered list in one transaction: the first model is tried first, the rest after it in order."""
+    with db.transaction():
+        save_llm(db, items[0], folder)
+        save_fallbacks(db, items[1:])
+
+
+def saved_models(db: Database) -> list[dict[str, str]]:
+    """The model list in the order it is tried. Until a list is saved here, the first model is backend/.env's."""
+    current = load_llm_settings(db)
+    first = stored_llm(db) or {"provider": current.provider, "model": current.model, "base_url": current.base_url}
+    return [first, *stored_fallbacks(db)]
 
 
 def model_drive(db: Database) -> dict[str, Any] | None:
@@ -245,7 +274,19 @@ def active_model_status(db: Database, read_secret) -> dict[str, Any]:
         status = {**model.status(read_secret), "drive_notice": notice}
     return {**status, "configured": bool(status["configured"]) or ready_backup, "primary_ready":
             bool(status["configured"]), "fallbacks": backups, "fallbacks_skipped": len(stored_fallbacks(db))
-            - len(backups)}
+            - len(backups), "models": _statuses_in_order(db, status, read_secret)}
+
+
+def _statuses_in_order(db: Database, first: Mapping[str, Any], read_secret) -> list[dict[str, Any]]:
+    """Each model's own status, in list order. A cloud model after a model on this computer is marked skipped: it is
+    not used, so goals stay on this device."""
+    preferred = load_llm_settings(db)
+    rest = [_as_settings(i, preferred.ollama_base_url) for i in stored_fallbacks(db)]
+    head = {key: first.get(key) for key in ("provider", "label", "model", "configured", "problem", "key_name",
+                                            "is_cloud", "privacy_note")}
+    return [{**head, "base_url": preferred.base_url, "skipped": False},
+            *({**m.status(read_secret), "base_url": m.base_url, "skipped": preferred.is_local and not m.is_local}
+              for m in rest)]
 
 
 def save_llm(db: Database, value: Mapping[str, str], folder: str | None = None) -> None:

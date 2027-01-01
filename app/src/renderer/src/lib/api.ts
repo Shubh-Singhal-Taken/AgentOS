@@ -213,6 +213,9 @@ export const api = {
   resetLlm: (profileId: string) => call<SettingsChange>('POST', '/api/settings/llm/reset', undefined, profileId),
   saveFallbacks: (profileId: string, models: BackupModel[]) =>
     call<SettingsChange>('POST', '/api/settings/llm/fallbacks', { models }, profileId),
+  /** Every AI model in the order it is tried; `models_folder` applies when the first one is Ollama. */
+  saveModels: (profileId: string, models: BackupModel[], modelsFolder?: string) =>
+    call<SettingsChange>('POST', '/api/settings/llm/models', { models, models_folder: modelsFolder }, profileId),
   saveKey: (profileId: string, name: string, value: string) =>
     call<SettingsChange>('POST', `/api/settings/keys/${name}`, { value }, profileId),
   removeKey: (profileId: string, name: string) =>

@@ -472,6 +472,9 @@ export interface SettingsData {
     /** Backup models saved in Settings, in the order they are tried. */
     saved_fallbacks: BackupModel[]
     max_fallbacks: number
+    /** Every AI model, in the order it is tried (each when the ones before it cannot answer). */
+    saved_models: BackupModel[]
+    max_models: number
   }
   keys: KeyStatus[]
   file_scope: { mode: FileScopeMode; folders: string[] }
@@ -516,6 +519,14 @@ export interface LlmStatus {
   fallbacks?: BackupModelStatus[]
   /** Saved cloud backups left out because the chosen model runs on this computer. */
   fallbacks_skipped?: number
+  /** Each model's own status, in the order the models are tried. */
+  models?: ModelStatus[]
+}
+
+export interface ModelStatus extends Omit<LlmStatus, 'fallbacks' | 'fallbacks_skipped' | 'primary_ready' | 'models' | 'drive_notice'> {
+  base_url: string
+  /** A cloud model after a model on this computer: not used, so goals stay on this device. */
+  skipped: boolean
 }
 
 export interface BackupModelStatus extends Omit<LlmStatus, 'fallbacks' | 'fallbacks_skipped' | 'primary_ready'> {

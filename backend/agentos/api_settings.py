@@ -20,10 +20,10 @@ from agentos.llm.providers import DEFAULT_MODELS, KEY_NAMES, LABELS, PROVIDERS, 
 from agentos.privacy import delete_profile
 from agentos.profiles import Profile
 from agentos.services import AppServices
-from agentos.settings_store import (MAX_EXPIRY_MINUTES, MAX_FALLBACKS, MIN_EXPIRY_MINUTES, ONE_ENDPOINT,
+from agentos.settings_store import (MAX_EXPIRY_MINUTES, MAX_FALLBACKS, MAX_MODELS, MIN_EXPIRY_MINUTES, ONE_ENDPOINT,
                                     endpoint_hosts, forget_llm, load_llm_settings, save_fallbacks, save_llm,
-                                    save_policy, stored_fallbacks, stored_llm, validated_fallbacks, validated_llm,
-                                    validated_policy)
+                                    save_models, save_policy, saved_models, stored_fallbacks, stored_llm,
+                                    validated_fallbacks, validated_llm, validated_models, validated_policy)
 from agentos.settings_store import current_policy_version, policy_history, policy_version
 from agentos.settings_store import load_budgets, save_budgets, validated_budgets
 from agentos.tools.base import ToolError
@@ -116,6 +116,7 @@ def settings_data(services: AppServices, acting: Profile) -> dict[str, Any]:
         "llm": {**services.llm_status(), "base_url": load_llm_settings(services.db).base_url,
                 "saved": stored_llm(services.db), "providers": providers,
                 "saved_fallbacks": stored_fallbacks(services.db), "max_fallbacks": MAX_FALLBACKS,
+                "saved_models": saved_models(services.db), "max_models": MAX_MODELS,
                 "models_folder": (model_drive(services.db) or {}).get("path", "")},
         "keys": [{"name": name, "purpose": purpose, "source": _key_source(services, name)}
                  for name, purpose in MANAGED_KEYS.items()],
@@ -225,6 +226,33 @@ def set_fallbacks(body: FallbacksBody, services: Services, acting: Acting) -> JS
     notes = [_guard_endpoint_key(services, i["base_url"]) for i in items if i["provider"] == "openai_compatible"]
     save_fallbacks(services.db, items)
     return _changed(services, acting, "settings.llm_fallbacks_changed", " ".join(filter(None, notes)) or None,
+                    models=[{"provider": i["provider"], "model": i["model"],
+                             "endpoint_host": urlparse(i["base_url"]).hostname or ""} for i in items])
+
+
+class ModelsBody(BaseModel):
+    models: list[FallbackModel] = Field(min_length=1, max_length=MAX_MODELS)
+    models_folder: str | None = Field(default=None, max_length=500)
+
+
+@settings_router.post("/settings/llm/models")
+def set_models(body: ModelsBody, services: Services, acting: Acting) -> JSONResponse:
+    """The AI models in the order they are tried: each one is asked when the ones before it cannot answer (down,
+    rate-limited, missing key or model). No model is "main" or "backup". Admins only."""
+    _admin(acting)
+    try:
+        items = validated_models([m.model_dump() for m in body.models],
+                                 load_llm_settings(services.db).ollama_base_url)
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
+    endpoint = next((i["base_url"] for i in items if i["provider"] == "openai_compatible"), "")
+    note = _guard_endpoint_key(services, endpoint) if endpoint else None
+    folder = body.models_folder if items[0]["provider"] == "ollama" else None
+    try:
+        save_models(services.db, items, folder)
+    except ValueError as exc:
+        raise ApiError(422, "validation", str(exc)) from exc
+    return _changed(services, acting, "settings.llm_models_changed", note,
                     models=[{"provider": i["provider"], "model": i["model"],
                              "endpoint_host": urlparse(i["base_url"]).hostname or ""} for i in items])
 
